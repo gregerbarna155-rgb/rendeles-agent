@@ -1,6 +1,8 @@
 # Automatikus Windows build: minden push után elkészíti a telepítőt (Actions > Artifacts).
 name: Windows telepito
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -18,3 +20,16 @@ jobs:
         with:
           name: RendelesAgent-telepito
           path: dist/installer/*.exe
+      - name: Verzio
+        id: ver
+        shell: bash
+        run: echo "v=$(tr -d '\r\n' < VERSION)" >> "$GITHUB_OUTPUT"
+      # Letöltés egy kattintással: Releases > legújabb (a /releases/latest link mindig erre mutat)
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: RendelesAgent ${{ steps.ver.outputs.v }}
+          body: "Windows telepítő: töltsd le az alábbi .exe fájlt és futtasd. (Béta verzió)"
+          files: dist/installer/*.exe
+          make_latest: true
