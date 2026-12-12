@@ -99,7 +99,13 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
         if rule.get("regex"):
             m = re.search(rule["regex"], src, re.I | re.S)
             val = m.group(1).strip() if m else val
+        if rule.get("phone_hu") and val:
+            d = re.sub(r"\D", "", val)
+            val = "36" + d[2:] if d.startswith("06") else d
         ctx[name] = val
+    for key, alt in (cfg["output"].get("fallbacks") or {}).items():
+        if not str(ctx.get(key, "")).strip():
+            ctx[key] = ctx.get(alt, "")
     return ctx
 
 

@@ -11,7 +11,12 @@ SYSTEM = (
     "amit nem tudsz, hagyd üresen (ne találj ki adatot). Ha valami bizonytalan, írd le a "
     "'bizonytalan' mezőben röviden. Az e-mail tárgya a kampány adatait tartalmazza (termék, "
     "ártartomány, ajánlott ár, kimenetel): ezt használd támpontnak, de a beszélgetésben "
-    "elhangzott tényleges rendelés (darabszám, ár) az irányadó."
+    "elhangzott tényleges rendelés (darabszám, ár) az irányadó. A beszédfelismerő a ritka "
+    "vezetékneveket és településneveket gyakran elrontja: a települést az irányítószám alapján "
+    "javítsd a valódi magyar településnévre (pl. '9090 panel halló' -> Pannonhalma). A nevet a "
+    "legvalószínűbb magyar írásmóddal add meg, és ha nem egyértelmű, írd a 'bizonytalan' mezőbe. "
+    "Ha az ügyfél egy kiegészítő ajánlatot (pl. második darab) elutasít, a rendelés az előzőleg "
+    "elfogadott tételre szól."
 )
 
 

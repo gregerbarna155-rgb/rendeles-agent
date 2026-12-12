@@ -47,7 +47,9 @@ audio:
 transcription:
   provider: local            # local = faster-whisper a gépen (az adat nem megy ki); openai = OpenAI Whisper API
   language: hu
-  local_model: large-v3      # gyengébb gépen: medium vagy small (gyorsabb, pontatlanabb)
+  # large-v3-turbo: valódi Jaguár hívással tesztelve a legjobb (6 perces hívás kb. 2 perc 4 magos CPU-n).
+  # A large-v3 ugyanott 5x lassabb volt és rosszabbul ismerte fel a nevet.
+  local_model: large-v3-turbo
   device: cpu                # NVIDIA kártya esetén: cuda
   compute_type: int8         # cpu: int8, cuda: float16
   openai_model: whisper-1    # csak provider: openai esetén
@@ -106,9 +108,17 @@ output:
       source: targy
       map: {'robot\s+kapcsolta': 'Robot', 'operátor': 'Operátor'}
       default: 'Ismeretlen'
+    telefon_levelbol:        # a hívásban általában nem hangzik el a szám: a levélből vesszük [TIPP]
+      source: szoveg
+      regex: '((?:\+?36|06)[\s\-/]?\d{1,2}[\s\-/]?\d{3}[\s\-]?\d{3,4})'
+      phone_hu: true
     rekord_azonosito:        # [TIPP] a minta levél alapján pontosítandó
       source: szoveg
       regex: '(?:rekord|record)\D{0,30}(\d{3,})'
+
+  # Ha a bal oldali érték üres, a jobb oldalit használja.
+  fallbacks:
+    telefon: telefon_levelbol
 
   # A lap oszlopai, balról jobbra, pontosan a fejléc szerint. "value" sablon: {kulcs} helyére
   # kerül a kinyert mező, illetve: most, email_datum, targy, felado, gmail_id, hang_url, atirat,

@@ -10,6 +10,8 @@ anthropic>=2.20,<3
 requests>=2.31
 PyYAML>=6.0
 # Helyi beszédfelismerés (Whisper). Ha OpenAI API-t használsz helyette, ez elhagyható.
-faster-whisper>=1.0
+faster-whisper>=1.1
+# az av 16+ nem kompatibilis a faster-whisperrel (hangfájl megnyitási hiba)
+av>=11,<16
 # Csak Excel Online (Microsoft 365) kimenethez kell:
 # msal>=1.28
