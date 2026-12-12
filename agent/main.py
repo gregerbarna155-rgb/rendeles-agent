@@ -20,7 +20,7 @@ from pathlib import Path
 import yaml
 
 from . import audio
-from .email_parse import ParsedEmail, parse_gmail_message, pick_audio_link
+from .email_parse import ParsedEmail, parse_gmail_message, pick_audio_link, unwrap_tracking_link
 from .sinks import make_sink
 from .state import StateStore
 
@@ -55,6 +55,9 @@ def load_config(path: str) -> dict:
 
 
 def headers_for(cfg) -> list:
+    cols = cfg["output"].get("columns")
+    if cols:
+        return [c["header"] for c in cols]
     h = ["Feldolgozva", "E-mail dátum", "Tárgy", "Feladó"]
     h += [f["label"] for f in cfg["extraction"]["fields"]]
     h += ["Van rendelés", "Ellenőrizendő", "Hangfájl link"]
@@ -64,13 +67,69 @@ def headers_for(cfg) -> list:
     return h
 
 
+def _email_date(pe: ParsedEmail, fmt: str) -> str:
+    from email.utils import parsedate_to_datetime
+    try:
+        return parsedate_to_datetime(pe.date).astimezone().strftime(fmt)
+    except Exception:
+        return datetime.now().strftime(fmt)
+
+
+def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) -> dict:
+    """Minden érték, amire a config.yaml output.columns sablonjai hivatkozhatnak: {kulcs}."""
+    fmt = cfg["output"].get("date_format", "%Y.%m.%d %H:%M:%S")
+    ctx = {k: ("" if v is None else v) for k, v in data.items()}
+    ctx.update(
+        most=datetime.now().strftime(fmt), email_datum=_email_date(pe, fmt),
+        targy=pe.subject, felado=pe.sender, gmail_id=pe.message_id,
+        hang_url=link or "", atirat=transcript[:45000],
+        van_rendeles_szoveg="igen" if data.get("van_rendeles", True) else "NEM",
+    )
+    megj, biz = str(ctx.get("megjegyzes", "")).strip(), str(ctx.get("bizonytalan", "")).strip()
+    ctx["megjegyzes_es_ellenorzes"] = " | ".join(
+        x for x in (megj, f"ELLENŐRIZNI: {biz}" if biz else "") if x)
+    # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
+    for name, rule in (cfg["output"].get("rules") or {}).items():
+        src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text
+        val = rule.get("default", "")
+        for pat, res in (rule.get("map") or {}).items():
+            if re.search(pat, src, re.I):
+                val = res
+                break
+        if rule.get("regex"):
+            m = re.search(rule["regex"], src, re.I | re.S)
+            val = m.group(1).strip() if m else val
+        ctx[name] = val
+    return ctx
+
+
+class _Default(dict):
+    def __missing__(self, key):
+        return ""
+
+
 def build_row(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) -> list:
-    row = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), pe.date, pe.subject, pe.sender]
-    row += [data.get(f["key"], "") or "" for f in cfg["extraction"]["fields"]]
-    row += ["igen" if data.get("van_rendeles", True) else "NEM", data.get("bizonytalan", ""), link or ""]
-    if cfg["extraction"].get("include_transcript", True):
-        row.append(transcript[:45000])  # Sheets cellakorlát: 50 000 karakter
-    row.append(pe.message_id)
+    cols = cfg["output"].get("columns")
+    if not cols:
+        row = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), pe.date, pe.subject, pe.sender]
+        row += [data.get(f["key"], "") or "" for f in cfg["extraction"]["fields"]]
+        row += ["igen" if data.get("van_rendeles", True) else "NEM", data.get("bizonytalan", ""), link or ""]
+        if cfg["extraction"].get("include_transcript", True):
+            row.append(transcript[:45000])
+        row.append(pe.message_id)
+        return row
+    ctx = _Default(build_context(cfg, pe, data, link, transcript))
+    row = []
+    for c in cols:
+        v = c.get("value", "")
+        if isinstance(v, bool):
+            row.append(v)
+            continue
+        v = str(v).format_map(ctx).strip()
+        if v.upper() in ("TRUE", "FALSE") and c.get("checkbox"):
+            row.append(v.upper() == "TRUE")
+        else:
+            row.append(v)
     return row
 
 
@@ -100,8 +159,9 @@ class Pipeline:
         acfg = self.cfg["audio"]
         link = pick_audio_link(pe.links, acfg.get("link_patterns", []))
         if link:
-            log.info("Hanglink: %s", link)
-            path = audio.download_link(link, pe.message_id, acfg["download_dir"],
+            direct = unwrap_tracking_link(link) if acfg.get("unwrap_tracking_links", True) else link
+            log.info("Hanglink: %s", direct)
+            path = audio.download_link(direct, pe.message_id, acfg["download_dir"],
                                        acfg.get("download_timeout_seconds", 120), acfg.get("extra_headers"))
         elif acfg.get("use_attachments", True) and pe.audio_attachments:
             att = pe.audio_attachments[0]
@@ -114,7 +174,7 @@ class Pipeline:
             transcript = self.tr.transcribe(path)
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
-            data = self.ex.extract(transcript, pe.text)
+            data = self.ex.extract(transcript, pe.text, pe.subject)
             self.sink.append(build_row(self.cfg, pe, data, link, transcript))
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
         finally:
@@ -135,6 +195,10 @@ class Pipeline:
             pe = parse_gmail_message(self.gmail.get(mid))
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
+                continue
+            if hasattr(self.sink, "contains") and self.sink.contains(mid):
+                log.info("Már szerepel a táblázatban, kihagyom: %s", pe.subject)
+                self.state.mark_ok(mid, pe.subject)
                 continue
             try:
                 self.process(pe)
@@ -161,20 +225,23 @@ def run_test(cfg, real_claude: bool):
     email_html = (ROOT / "tests" / "minta_email.html").read_text(encoding="utf-8")
     from .email_parse import extract_links, html_to_text
     pe = ParsedEmail(message_id="TESZT-" + datetime.now().strftime("%H%M%S"),
-                     subject="Sikeres telefonos értékesítés - TESZT", sender="teszt@pelda.hu",
+                     subject=(ROOT / "tests" / "minta_targy.txt").read_text(encoding="utf-8").strip(),
+                     sender="teszt@pelda.hu",
                      date=datetime.now().isoformat(timespec="seconds"),
                      html=email_html, text=html_to_text(email_html),
                      links=extract_links("", email_html))
     link = pick_audio_link(pe.links, cfg["audio"]["link_patterns"])
     log.info("Talált linkek: %s", pe.links)
     log.info("Kiválasztott hanglink: %s", link)
+    if link:
+        log.info("Kibontott (közvetlen) hanglink: %s", unwrap_tracking_link(link))
     if real_claude:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             sys.exit("Nincs ANTHROPIC_API_KEY környezeti változó.")
         ex = Extractor(cfg["extraction"])
     else:
         ex = FakeExtractor(cfg["extraction"])
-    data = ex.extract(transcript, pe.text)
+    data = ex.extract(transcript, pe.text, pe.subject)
     log.info("Kinyert adatok: %s", data)
     out_cfg = dict(cfg["output"]) if os.environ.get("TESZT_ELES_KIMENET") else {"type": "csv", "csv": cfg["output"]["csv"]}
     sink = make_sink(out_cfg, headers_for(cfg))

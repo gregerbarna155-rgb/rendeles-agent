@@ -9,7 +9,9 @@ SYSTEM = (
     "Az átirat beszédfelismerésből származik, lehetnek benne félrehallások: a betűzött neveket, "
     "számokat, irányítószámokat rakd össze helyesen. Csak azt írd be, ami a beszélgetésben elhangzott; "
     "amit nem tudsz, hagyd üresen (ne találj ki adatot). Ha valami bizonytalan, írd le a "
-    "'bizonytalan' mezőben röviden."
+    "'bizonytalan' mezőben röviden. Az e-mail tárgya a kampány adatait tartalmazza (termék, "
+    "ártartomány, ajánlott ár, kimenetel): ezt használd támpontnak, de a beszélgetésben "
+    "elhangzott tényleges rendelés (darabszám, ár) az irányadó."
 )
 
 
@@ -31,8 +33,10 @@ class Extractor:
         self.cfg = cfg
         self.schema = build_schema(cfg["fields"])
 
-    def extract(self, transcript: str, email_text: str = "") -> dict:
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
         user = f"<atirat>\n{transcript}\n</atirat>"
+        if subject:
+            user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
         if email_text.strip():
             user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
         resp = self.client.messages.create(
@@ -59,7 +63,7 @@ class FakeExtractor:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def extract(self, transcript: str, email_text: str = "") -> dict:
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
         out = {f["key"]: "" for f in self.cfg["fields"]}
         out.update(megjegyzes="(KAMU kinyerés, teszt mód API kulcs nélkül)",
                    bizonytalan="teszt", van_rendeles=True)

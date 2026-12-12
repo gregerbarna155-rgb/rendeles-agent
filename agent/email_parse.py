@@ -80,6 +80,25 @@ def extract_links(text: str, html_body: str) -> list:
     return links
 
 
+def unwrap_tracking_link(url: str) -> str:
+    """A levélküldő (pl. vcc-mailer.eu) kattintáskövető linkjéből kibontja a valódi célcímet.
+    Formátum: https://email.vcc-mailer.eu/c/<base64(zlib(query))>, a query 'l' paramétere a cél.
+    Ha nem sikerül, az eredeti linket adja vissza (azt a letöltő átirányítással is követi)."""
+    import zlib
+    from urllib.parse import parse_qs, urlparse
+    try:
+        u = urlparse(url)
+        if "/c/" not in u.path:
+            return url
+        token = u.path.split("/c/", 1)[1].split("/")[0]
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        qs = parse_qs(zlib.decompressobj().decompress(raw).decode("utf-8", "replace"))
+        target = qs.get("l", [None])[0]
+        return target if target and target.startswith("http") else url
+    except Exception:
+        return url
+
+
 def pick_audio_link(links: list, patterns: list):
     """Az első link, ami a minták közül a legkorábbira illeszkedik (a minták sorrendje = prioritás)."""
     for pat in patterns:

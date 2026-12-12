@@ -9,7 +9,9 @@ gmail:
   credentials_file: secrets/gmail_credentials.json   # Google Cloud Console-ból letöltött OAuth kliens
   token_file: secrets/gmail_token.json               # első bejelentkezéskor jön létre automatikusan
   # Gmail keresőkifejezés, pontosan úgy, mint a Gmail keresőmezőjében. [TIPP]
-  query: 'subject:"Sikeres telefonos értékesítés"'
+  # A Jaguár kampány levelei (a tárgy pl. "... Sikeres értékesítés - bejövő vonalon - Spray -
+  # 5990-9990 ft - 5990 - robot kapcsolta - JAGUÁR - átveszi?: ..."). A TESZT leveleket kihagyja.
+  query: 'subject:"Sikeres értékesítés" subject:JAGUÁR -subject:TESZT'
   # Visszamenőleg ennyi nap leveleit nézi át minden körben. Ha a gép ki volt kapcsolva,
   # bekapcsolás után ezen az időablakon belül minden kimaradt levelet automatikusan pótol.
   lookback_days: 30
@@ -17,7 +19,7 @@ gmail:
   # állítani, hogy ne töltse be a régi rendeléseket. Üres = nincs ilyen korlát.
   start_date: ''
   # Opcionális plusz szűrés a tárgyra (regex, kis/nagybetű nem számít). Üres = nincs.
-  subject_regex: 'sikeres\s+telefonos\s+értékesítés'
+  subject_regex: 'sikeres\s+értékesítés.*jagu[aá]r'
   poll_interval_seconds: 60
   # Feldolgozás után ezt a címkét teszi a levélre (üres = nem címkéz).
   processed_label: 'Rendelés-feldolgozva'
@@ -26,9 +28,14 @@ gmail:
 
 audio:
   # A levélben lévő linkek közül az elsőt választja, ami illeszkedik valamelyik mintára. [TIPP]
+  # A levélben a hangfelvétel linkje a vcc-mailer kattintáskövetőjén át a Virtual Call Center
+  # voice_url címére mutat (ellenőrizve: közvetlen audio/mp4 fájl, bejelentkezés nem kell).
   link_patterns:
+    - 'email\.vcc-mailer\.eu/c/'
+    - 'virtual-call-center\.eu/voice_url/'
     - '\.(mp3|wav|m4a|ogg|opus|wma|aac|flac)(\?|$)'
-    - '(recording|record|hangfelvetel|felvetel|audio|download)'
+  # A kattintáskövető linkből kibontja a valódi címet (így nem számol kattintást a levélküldő).
+  unwrap_tracking_links: true
   # Ha nincs link, de van hangfájl csatolmány, azt használja.
   use_attachments: true
   download_dir: data/audio
@@ -51,37 +58,72 @@ extraction:
   model: claude-opus-5-5
   max_tokens: 16000
   # A kinyerendő mezők. A táblázat oszlopai is ebben a sorrendben lesznek. [TIPP]
+  # A kinyerendő mezők (a "key" nevekre az output.columns {kulcs} sablonjai hivatkoznak).
+  # A leírások a Jaguár lap meglévő sorainak formátumát követik.
   fields:
-    - {key: vevo_nev,        label: "Vevő neve",          description: "A megrendelő teljes neve"}
-    - {key: telefon,         label: "Telefonszám",        description: "Telefonszám, +36 formátumra hozva, ha lehet"}
-    - {key: email,           label: "E-mail",             description: "E-mail cím, ha elhangzik"}
-    - {key: iranyitoszam,    label: "Irányítószám",       description: "Szállítási cím irányítószáma"}
-    - {key: varos,           label: "Település",          description: "Szállítási cím települése"}
-    - {key: utca_hazszam,    label: "Utca, házszám",      description: "Közterület, házszám, emelet/ajtó"}
-    - {key: szamlazasi_cim,  label: "Számlázási cím",     description: "Csak ha eltér a szállítási címtől"}
-    - {key: termekek,        label: "Termékek",           description: "Termék neve x darabszám, pontosvesszővel elválasztva"}
-    - {key: vegosszeg,       label: "Végösszeg (Ft)",     description: "A végösszeg számként, ha elhangzik"}
-    - {key: fizetesi_mod,    label: "Fizetési mód",       description: "Pl. utánvét, átutalás, kártya"}
-    - {key: szallitasi_mod,  label: "Szállítási mód",     description: "Pl. futár, csomagpont"}
-    - {key: megjegyzes,      label: "Megjegyzés",         description: "Egyéb kérés, időpont, kiszállítási megjegyzés"}
+    - {key: statusz,      label: "Státusz",      description: "A hívás kimenetele, pontosan egy ezek közül: Kérte, Elutasítja, Bizonytalan, Egyeztetni, Időzített rendelés. Kérte = rendelést adott le."}
+    - {key: vevo_nev,     label: "Ügyfél neve",  description: "Az ügyfél teljes neve, helyes magyar írásmóddal (vezetéknév elöl)"}
+    - {key: iranyitoszam, label: "Irányítószám", description: "Szállítási cím 4 jegyű irányítószáma"}
+    - {key: telepules,    label: "Település",    description: "Szállítási cím települése (Budapestnél csak: Budapest)"}
+    - {key: cim,          label: "Cím",          description: "Közterület neve, típusa és házszám, emelet/ajtó; település és irányítószám nélkül. Pl. Petőfi Sándor utca 12. 2/4."}
+    - {key: telefon,      label: "Telefonszám",  description: "Csak számjegyek, 36-tal kezdve, szóköz és + nélkül, pl. 36301234567. Ha a hívás nem említ mást, hagyd üresen."}
+    - {key: email,        label: "E-mail cím",   description: "E-mail cím, ha elhangzik"}
+    - {key: termek,       label: "Termék",       description: "A megrendelt termék a táblázat szokása szerint: pl. 'Spray', '2 db Spray', 'Gránátalma spray', '2 db Gránátalma spray'. Darabszámot csak 1-nél többnél írj."}
+    - {key: ar,           label: "Ár",           description: "A megrendelés végösszege 'X XXX Ft' formában, pl. '5 990 Ft'. Ha nem hangzik el, a tárgyban szereplő ajánlott ár."}
+    - {key: megjegyzes,   label: "Megjegyzés",   description: "Kiszállítással, időponttal, visszahívással kapcsolatos kérés, röviden"}
   # Ezek mindig bekerülnek a sor végére:
-  include_transcript: true   # a teljes átirat egy oszlopban (ellenőrzéshez hasznos)
+  include_transcript: true   # csak ha nincs output.columns megadva
 
 output:
   type: google_sheets        # google_sheets | excel_online | csv
+  date_format: '%Y.%m.%d %H:%M:%S'   # a lap "Dátum" oszlopának formátuma
   google_sheets:
     service_account_file: secrets/google_service_account.json
-    spreadsheet_id: 'IDE_A_TABLAZAT_AZONOSITOJA'   # a táblázat URL-jéből: /d/<EZ>/edit
-    worksheet: 'Rendelések'
-  excel_online:              # Microsoft 365 alternatíva (Graph API)
+    spreadsheet_id: '1b9a7Qhvg-0hUwThBLcNUTuQci0-f-aF2Kqz3NvJg1q0'   # "VCC Bejövő sikeres"
+    worksheet: 'Jaguár'
+    # Ha ebben az oszlopban már szerepel a levél Gmail azonosítója, nem írja be újra.
+    dedupe_column: 'Gmail üzenetazonosító'
+  excel_online:              # Microsoft 365 alternatíva (Graph API), most nem használt
     tenant_id: ''
     client_id: ''
-    client_secret_env: 'EXCEL_CLIENT_SECRET'       # a titkot környezeti változóban tárold
-    drive_user: 'valaki@ceg.hu'                     # kinek a OneDrive-ján van a fájl
+    client_secret_env: 'EXCEL_CLIENT_SECRET'
+    drive_user: 'valaki@ceg.hu'
     file_path: '/Rendelesek.xlsx'
     table_name: 'Rendelesek'
   csv:
     path: data/rendelesek.csv
+
+  # Szabályok: a levél tárgyából / szövegéből számolt értékek, a columns-ban {név}-vel használhatók.
+  rules:
+    kapcsolas_tipus:
+      source: targy
+      map: {'robot\s+kapcsolta': 'Robot', 'operátor': 'Operátor'}
+      default: 'Ismeretlen'
+    rekord_azonosito:        # [TIPP] a minta levél alapján pontosítandó
+      source: szoveg
+      regex: '(?:rekord|record)\D{0,30}(\d{3,})'
+
+  # A lap oszlopai, balról jobbra, pontosan a fejléc szerint. "value" sablon: {kulcs} helyére
+  # kerül a kinyert mező, illetve: most, email_datum, targy, felado, gmail_id, hang_url, atirat,
+  # bizonytalan, megjegyzes_es_ellenorzes, és a fenti szabályok nevei.
+  columns:
+    - {header: 'Státusz jelölő',         value: '{statusz}'}
+    - {header: 'Checkbox',               value: 'FALSE', checkbox: true}
+    - {header: 'Dátum',                  value: '{email_datum}'}
+    - {header: 'Ügyfél neve',            value: '{vevo_nev}'}
+    - {header: 'Irányítószám',           value: '{iranyitoszam}'}
+    - {header: 'Település',              value: '{telepules}'}
+    - {header: 'Cím',                    value: '{cim}'}
+    - {header: 'Telefonszám',            value: '{telefon}'}
+    - {header: 'E-mail cím',             value: '{email}'}
+    - {header: 'Termék',                 value: '{termek}'}
+    - {header: 'Ár',                     value: '{ar}'}
+    - {header: 'Megjegyzés',             value: '{megjegyzes_es_ellenorzes}'}
+    - {header: 'Rekord azonosító',       value: '{rekord_azonosito}'}
+    - {header: 'Kapcsolás típusa',       value: '{kapcsolas_tipus}'}
+    - {header: 'Gmail üzenetazonosító',  value: '{gmail_id}'}
+    - {header: 'Eredeti Gmail-tárgy',    value: '{targy}'}
+    - {header: 'Hangfelvétel URL',       value: '{hang_url}'}
 
 runtime:
   state_db: data/state.sqlite
