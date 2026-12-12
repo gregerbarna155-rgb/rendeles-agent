@@ -16,7 +16,11 @@ SYSTEM = (
     "javítsd a valódi magyar településnévre (pl. '9090 panel halló' -> Pannonhalma). A nevet a "
     "legvalószínűbb magyar írásmóddal add meg, és ha nem egyértelmű, írd a 'bizonytalan' mezőbe. "
     "Ha az ügyfél egy kiegészítő ajánlatot (pl. második darab) elutasít, a rendelés az előzőleg "
-    "elfogadott tételre szól."
+    "elfogadott tételre szól. Az <email_szoveg> a hívórendszer (VCC) saját, gyakran pontatlan "
+    "feljegyzése (Név, Cím, Telefonszáma, Értékesítési ár): használd támpontnak és a hangfelvétellel "
+    "összevetve add meg a helyes, rendezett adatot (pl. 'első emelet kettő' -> '1/2'). A telefonszámot "
+    "innen vedd. Ha a hívás végén a kiszállítás vagy a rendelés még egyeztetésre szorul (pl. "
+    "kolléga visszahívja), a státusz 'Egyeztetni', és a megjegyzésbe írd az okát."
 )
 
 

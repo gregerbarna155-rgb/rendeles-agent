@@ -1,0 +1,21 @@
+Sziasztok!
+
+A következő sikeres értékesítés történt VCC-ben:
+Név: szabo peter
+Cím: petofi sandor utca 12 masodik emelet negy
+2100 godollo petofi utca 12 2 emelet 4
+
+Telefonszáma: 36301234567
+Hívás időpontja: 2026-12-11 15:31:06
+Értékesítési ár: 9990 Ft
+
+Rekord azonosító: 10001
+Voice file [1]
+
+Importált név:
+Importált címadat:
+
+Links:
+------
+[1] https://email.vcc-mailer.eu/c/TESZT
+[2] https://email.vcc-mailer.eu/u/LEIRATKOZAS

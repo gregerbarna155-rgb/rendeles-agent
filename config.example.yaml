@@ -30,9 +30,10 @@ audio:
   # A levélben lévő linkek közül az elsőt választja, ami illeszkedik valamelyik mintára. [TIPP]
   # A levélben a hangfelvétel linkje a vcc-mailer kattintáskövetőjén át a Virtual Call Center
   # voice_url címére mutat (ellenőrizve: közvetlen audio/mp4 fájl, bejelentkezés nem kell).
+  # A minták a kibontott (valódi) címre is illesztve vannak, így a leiratkozó link nem kerül elő.
   link_patterns:
-    - 'email\.vcc-mailer\.eu/c/'
     - 'virtual-call-center\.eu/voice_url/'
+    - 'email\.vcc-mailer\.eu/c/'
     - '\.(mp3|wav|m4a|ogg|opus|wma|aac|flac)(\?|$)'
   # A kattintáskövető linkből kibontja a valódi címet (így nem számol kattintást a levélküldő).
   unwrap_tracking_links: true
@@ -109,13 +110,15 @@ output:
       source: targy
       map: {'robot\s+kapcsolta': 'Robot', 'operátor': 'Operátor'}
       default: 'Ismeretlen'
-    telefon_levelbol:        # a hívásban általában nem hangzik el a szám: a levélből vesszük [TIPP]
+    # A VCC levél szövege (minta alapján): "Név: ...", "Cím: ...", "Telefonszáma: 36301234567",
+    # "Hívás időpontja: 2026-12-11 15:31:06", "Értékesítési ár: 9990 Ft", "Rekord azonosító: 10095"
+    telefon_levelbol:        # a hívásban nem hangzik el a szám: a levélből vesszük
       source: szoveg
-      regex: '((?:\+?36|06)[\s\-/]?\d{1,2}[\s\-/]?\d{3}[\s\-]?\d{3,4})'
+      regex: 'Telefonsz[aá]ma:\s*([+\d][\d \-/]{7,16}\d)'
       phone_hu: true
-    rekord_azonosito:        # [TIPP] a minta levél alapján pontosítandó
+    rekord_azonosito:
       source: szoveg
-      regex: '(?:rekord|record)\D{0,30}(\d{3,})'
+      regex: 'Rekord azonos[ií]t[oó]:\s*(\d+)'
 
   # Ha a bal oldali érték üres, a jobb oldalit használja.
   fallbacks:

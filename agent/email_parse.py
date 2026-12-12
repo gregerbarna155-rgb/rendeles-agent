@@ -100,10 +100,15 @@ def unwrap_tracking_link(url: str) -> str:
 
 
 def pick_audio_link(links: list, patterns: list):
-    """Az első link, ami a minták közül a legkorábbira illeszkedik (a minták sorrendje = prioritás)."""
+    """Az első link, ami a minták közül a legkorábbira illeszkedik (a minták sorrendje = prioritás).
+    A kattintáskövető linkeket kibontva is vizsgálja; az eredeti (levélben szereplő) linket adja vissza."""
+    pairs = [(u, unwrap_tracking_link(u)) for u in links]
     for pat in patterns:
         rx = re.compile(pat, re.IGNORECASE)
-        for url in links:
-            if rx.search(url):
-                return url
+        for orig, real in pairs:
+            if rx.search(real):
+                return orig
+        for orig, real in pairs:
+            if rx.search(orig) and real == orig:
+                return orig
     return None
