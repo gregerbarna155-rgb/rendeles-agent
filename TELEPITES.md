@@ -1,0 +1,132 @@
+# Rendelésrögzítő agent – telepítési útmutató (Windows)
+
+**Mit csinál:** percenként megnézi a Gmail fiókot, és ha jön „Sikeres telefonos értékesítés” tárgyú levél, letölti a benne linkelt hangfelvételt, leírja szöveggé (Whisper), a Claude kiszedi belőle a rendelési adatokat (név, cím, telefon, termékek…), és egy új sort ír a Google táblázatba. Minden levelet csak egyszer dolgoz fel, a hibákat naplózza.
+
+> ⚠️ A **[TIPP]** jelölésű beállítások a `config.example.yaml`-ban feltételezések. A minta levél és hangfájl alapján kell pontosítani őket (tárgy szűrő, link-minta, mezők).
+
+---
+
+> **Béta verzió (0.1.0-beta).** Minden, ami a minta levéltől, hangfájltól és táblázattól függ (tárgy szűrő, hanglink felismerése, mezők és oszlopok), a `config.yaml` fájlban van, az exe-n kívül. Ezek módosításához nem kell új programverzió: elég a fájlt szerkeszteni és újraindítani az agentet.
+
+## 0. Gyors út: telepítő (Python nélkül, ügyfélgépre ajánlott)
+
+1. Futtasd a `RendelesAgent-Telepito-<verzió>.exe` fájlt. Ez a `C:\RendelesAgent` mappába telepít, és beállítja, hogy bejelentkezéskor a háttérben magától induljon.
+2. A `C:\RendelesAgent\secrets` mappába tedd be ezt a 3 fájlt (lásd 2–4. lépés, hogyan készülnek):
+   - `gmail_credentials.json`
+   - `google_service_account.json`
+   - `anthropic_api_key.txt` (egyetlen sor: a Claude API kulcs)
+3. Start menü → **Rendelésrögzítő → Beállítások szerkesztése**: írd be a táblázat azonosítóját (`spreadsheet_id`) és az indulás napját (`start_date`).
+4. Start menü → **Rendelésrögzítő → Beállítások ellenőrzése**: végigpróbálja a Gmailt (első alkalommal böngészőben jóvá kell hagyni), a táblázatot, a Claude-ot, és letölti a beszédfelismerő modellt. A végén mindennél „OK”-t kell látni.
+5. Jelentkezz ki és be (vagy indítsd újra a gépet): az agent elindul a háttérben. A működést a **Naplók** mappában (`agent.log`) lehet követni.
+
+**Frissítés:** az új telepítőt egyszerűen futtasd le a régi fölé. A `config.yaml`, a kulcsok, az állapot és a naplók megmaradnak.
+
+Az 1., 6. és 7. lépés csak akkor kell, ha a telepítő helyett forráskódból futtatod.
+
+## 1. Python telepítése (csak forráskódos futtatáshoz)
+
+1. Töltsd le a Python 3.11 vagy 3.12 verziót: https://www.python.org/downloads/windows/
+2. Telepítéskor pipáld be: **„Add python.exe to PATH”**.
+3. Másold a `rendeles-agent` mappát a gépre, pl. `C:\rendeles-agent\`.
+4. Nyiss parancssort (cmd) ebben a mappában, és futtasd:
+
+```
+cd C:\rendeles-agent
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+copy config.example.yaml config.yaml
+mkdir secrets
+```
+
+## 2. Gmail hozzáférés (OAuth)
+
+1. https://console.cloud.google.com/ → új projekt (pl. „Rendeles agent”).
+2. **APIs & Services → Library**: kapcsold be a **Gmail API**-t és a **Google Sheets API**-t.
+3. **OAuth consent screen** (Google Auth Platform): User type: *External*, töltsd ki a nevet/e-mailt. A **Test users** közé add hozzá azt a Gmail címet, amire a levelek jönnek.
+   - Tipp: állítsd a publikálási státuszt **„In production”**-re (nem kell Google ellenőrzés saját használatra). Ha *Testing* marad, a bejelentkezés 7 naponta lejár.
+4. **Credentials → Create credentials → OAuth client ID** → típus: **Desktop app**. Töltsd le a JSON-t, és mentsd ide: `secrets\gmail_credentials.json`.
+5. Első indításkor (`python -m agent.main --once`) megnyílik a böngésző: jelentkezz be a Gmail fiókkal és engedélyezd. Ezután létrejön a `secrets\gmail_token.json`, többet nem kérdez.
+
+A program **olvasni és címkézni** tud a fiókban (feldolgozott levelekre `Rendelés-feldolgozva` címkét tesz), törölni és levelet küldeni nem.
+
+## 3. Google táblázat (Sheets) – service account
+
+1. Ugyanabban a Google Cloud projektben: **Credentials → Create credentials → Service account** (név pl. „rendeles-iro”), szerepkör nem kell.
+2. A service account → **Keys → Add key → JSON**. Mentsd ide: `secrets\google_service_account.json`.
+3. A JSON-ban van egy `client_email` (pl. `rendeles-iro@...iam.gserviceaccount.com`). **Oszd meg a Google táblázatot ezzel a címmel, Szerkesztő joggal.**
+4. A táblázat azonosítóját (URL-ben `/d/` és `/edit` közötti rész) írd be a `config.yaml`-ba: `output.google_sheets.spreadsheet_id`.
+5. A fejlécet a program magától létrehozza, ha a munkalap üres.
+
+**Excel Online (Microsoft 365) kell inkább?** Állítsd `output.type: excel_online`-ra; ehhez Azure alkalmazásregisztráció kell (ezt külön segítek beállítani, a kód váza kész). Átmenetileg `output.type: csv` is működik (`data\rendelesek.csv`, Excelben megnyitható).
+
+## 4. Claude API kulcs
+
+1. https://console.anthropic.com/ → **API Keys → Create key**. Tölts fel egyenleget (Billing).
+2. Telepítős változatnál: mentsd a kulcsot a `secrets\anthropic_api_key.txt` fájlba (egy sor). Forráskódos futtatásnál add meg környezeti változóként (cmd-ben, egyszer):
+
+```
+setx ANTHROPIC_API_KEY "sk-ant-...ide-a-kulcs..."
+```
+
+Utána nyiss **új** parancssort. A kulcsot ne írd a config fájlba és ne küldd el senkinek chatben.
+
+Költség hívásonként (kb. 5 perces beszélgetés): Opus 5.5 kb. 15–20 Ft, Sonnet 5.5 kb. 8–10 Ft, Haiku 5.5 1 Ft alatt. A modellt az `extraction.model` sorban lehet váltani.
+
+## 5. Beszédfelismerés (Whisper)
+
+Alapból **helyben fut** a gépen (`transcription.provider: local`), így a hangfelvétel nem kerül ki külső szolgáltatóhoz. Első indításkor letölti a modellt (~3 GB a `large-v3`).
+
+- Erős gép / NVIDIA videókártya: `local_model: large-v3`, `device: cuda`, `compute_type: float16` → gyors, pontos.
+- Átlagos irodai gép (csak CPU): `large-v3` pontos, de egy 5 perces hívás 5–15 percig is tarthat. Ha ez sok, próbáld a `medium`-ot.
+- Alternatíva: `provider: openai` (OpenAI Whisper API, gyors, percenként kb. 2–3 Ft, de a hang kimegy az OpenAI-hoz; `pip install openai` és `OPENAI_API_KEY` kell).
+
+## 6. Kipróbálás
+
+1. **Teszt mód** (nincs Gmail, nincs hangfájl, kamu átirat → `data\rendelesek.csv`):
+   ```
+   teszt.bat
+   ```
+   Valódi Claude kinyeréssel (kell az API kulcs): `teszt.bat --real-claude`
+2. **Egy éles kör**: `.venv\Scripts\python -m agent.main --once` – feldolgozza a még fel nem dolgozott leveleket (`lookback_days` napra visszamenőleg, de nem korábbiakat, mint a `start_date`), és kilép. Élesítés előtt állítsd a `start_date`-et a mai napra, ha a régi rendeléseket nem kell betölteni.
+3. Nézd meg a táblázatot és a `logs\agent.log` fájlt.
+
+## 7. Folyamatos futás (Feladatütemező)
+
+1. Start menü → **Feladatütemező** (Task Scheduler) → **Feladat létrehozása…** (nem az „egyszerű”).
+2. **Általános** fül: név: `Rendelés agent`; jelöld: *Futtatás akkor is, ha a felhasználó nincs bejelentkezve*; *Futtatás a legmagasabb jogosultsággal*.
+3. **Eseményindítók** fül → Új → *Indításkor* (és ha akarod, még egy: *Bejelentkezéskor*).
+4. **Műveletek** fül → Új → Program: `C:\rendeles-agent\start_agent.bat`, Kezdés helye: `C:\rendeles-agent`.
+5. **Feltételek** fül: vedd ki a pipát a *Csak akkor indítsa, ha a számítógép hálózati tápellátásról működik* elől.
+6. **Beállítások** fül: *Ha a feladat sikertelen, újraindítás 1 percenként, 999-szer*; vedd ki: *A feladat leállítása, ha tovább fut, mint…*.
+7. Jobb klikk a feladaton → **Futtatás**, majd nézd a `logs\agent.log`-ot.
+
+Fontos: a gép **ne menjen alvó módba** (Gépház → Rendszer → Energiagazdálkodás → Alvó állapot: Soha), különben a figyelés is szünetel. Ha a gép ki volt kapcsolva vagy aludt, bekapcsolás után a kimaradt leveleket automatikusan, időrendben pótolja (alapból 30 napra visszamenőleg, `gmail.lookback_days`).
+
+(Alternatíva: [NSSM](https://nssm.cc/) segítségével valódi Windows szolgáltatásként is futtatható.)
+
+## 8. Napi működés, hibák
+
+- `logs\agent.log` – minden esemény; `logs\hibak.log` – csak a hibák.
+- Egy levelet legfeljebb 3-szor próbál újra (`runtime.max_attempts`); utána `Rendelés-HIBA` címkét kap a Gmailben, ezeket kézzel kell rögzíteni.
+- A táblázatban az **„Ellenőrizendő”** oszlopba írja a Claude, ha valamit bizonytalanul hallott (pl. házszám). Az **„Átirat”** oszlopban visszaolvasható a teljes beszélgetés.
+- Újrafeldolgozás: töröld a `data\state.sqlite` fájlt (ekkor a `query`-ben megadott időszak minden levelét újra beírja!).
+
+## Telepítő készítése (fejlesztőnek)
+
+- Automatikusan: a `.github/workflows/build-windows.yml` GitHubon minden módosítás után elkészíti a telepítőt (Actions → Artifacts).
+- Kézzel, Windowson: Python 3.12 + Inno Setup 6 telepítése után `packaging\build_windows.bat`. Eredmény: `dist\installer\`.
+- Új verzió: írd át a `VERSION` fájlt (pl. `0.2.0-beta`).
+
+## Mappa felépítése
+
+```
+rendeles-agent\
+  agent\               a program
+  tests\               minta átirat és minta e-mail a teszt módhoz
+  config.example.yaml  beállítások mintája (másold config.yaml-ra)
+  secrets\             kulcsfájlok (NE oszd meg)
+  data\                letöltött hangok, állapot, CSV
+  logs\                naplók
+  start_agent.bat      indítás (Feladatütemezőnek)
+  teszt.bat            teszt mód
+```

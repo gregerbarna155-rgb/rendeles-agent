@@ -1,0 +1,90 @@
+"""E-mail tartalom feldolgozása: szöveg, linkek, hangfájl-link kiválasztása."""
+import base64
+import html
+import re
+from dataclasses import dataclass, field
+
+URL_RE = re.compile(r'https?://[^\s<>"\')\]]+', re.IGNORECASE)
+HREF_RE = re.compile(r'href\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+AUDIO_MIME_PREFIX = "audio/"
+AUDIO_EXT_RE = re.compile(r"\.(mp3|wav|m4a|ogg|opus|wma|aac|flac)$", re.IGNORECASE)
+
+
+@dataclass
+class Attachment:
+    filename: str
+    mime_type: str
+    attachment_id: str
+
+
+@dataclass
+class ParsedEmail:
+    message_id: str
+    subject: str = ""
+    sender: str = ""
+    date: str = ""
+    text: str = ""
+    html: str = ""
+    links: list = field(default_factory=list)
+    audio_attachments: list = field(default_factory=list)
+
+
+def _b64(data: str) -> str:
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
+
+
+def parse_gmail_message(msg: dict) -> ParsedEmail:
+    """A Gmail API `messages.get(format='full')` válaszát dolgozza fel."""
+    payload = msg.get("payload", {})
+    headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
+    pe = ParsedEmail(
+        message_id=msg["id"],
+        subject=headers.get("subject", ""),
+        sender=headers.get("from", ""),
+        date=headers.get("date", ""),
+    )
+
+    def walk(part):
+        mime = part.get("mimeType", "")
+        body = part.get("body", {})
+        fname = part.get("filename") or ""
+        if body.get("attachmentId") and (mime.startswith(AUDIO_MIME_PREFIX) or AUDIO_EXT_RE.search(fname)):
+            pe.audio_attachments.append(Attachment(fname or "audio", mime, body["attachmentId"]))
+        elif mime == "text/plain" and body.get("data"):
+            pe.text += _b64(body["data"]) + "\n"
+        elif mime == "text/html" and body.get("data"):
+            pe.html += _b64(body["data"]) + "\n"
+        for p in part.get("parts", []) or []:
+            walk(p)
+
+    walk(payload)
+    pe.links = extract_links(pe.text, pe.html)
+    if not pe.text and pe.html:
+        pe.text = html_to_text(pe.html)
+    return pe
+
+
+def html_to_text(h: str) -> str:
+    h = re.sub(r"(?is)<(script|style).*?</\1>", " ", h)
+    h = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>", "\n", h)
+    h = re.sub(r"<[^>]+>", " ", h)
+    return html.unescape(re.sub(r"[ \t]+", " ", h)).strip()
+
+
+def extract_links(text: str, html_body: str) -> list:
+    links = []
+    for raw in HREF_RE.findall(html_body or "") + URL_RE.findall(html_body or "") + URL_RE.findall(text or ""):
+        url = html.unescape(raw).strip().rstrip(".,;")
+        if url.lower().startswith("http") and url not in links:
+            links.append(url)
+    return links
+
+
+def pick_audio_link(links: list, patterns: list):
+    """Az első link, ami a minták közül a legkorábbira illeszkedik (a minták sorrendje = prioritás)."""
+    for pat in patterns:
+        rx = re.compile(pat, re.IGNORECASE)
+        for url in links:
+            if rx.search(url):
+                return url
+    return None

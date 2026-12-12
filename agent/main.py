@@ -1,0 +1,310 @@
+"""Rendelésrögzítő agent: Gmail -> hangfájl -> átirat -> Claude kinyerés -> táblázat.
+
+Futtatás:
+  python -m agent.main                 folyamatos figyelés (nonstop)
+  python -m agent.main --once          egy kör, aztán kilép
+  python -m agent.main --test          teszt mód: kamu levél + kamu átirat, CSV-be ír
+  python -m agent.main --test --real-claude   teszt mód, de a valódi Claude API-val
+"""
+import argparse
+import logging
+import os
+import re
+import signal
+import sys
+import time
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import yaml
+
+from . import audio
+from .email_parse import ParsedEmail, parse_gmail_message, pick_audio_link
+from .sinks import make_sink
+from .state import StateStore
+
+log = logging.getLogger("agent")
+# Exe-ként (PyInstaller) a program mappája az exe mellett van, egyébként a forrás gyökere.
+ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parent.parent)
+_stop = False
+
+
+def setup_logging(log_dir: str):
+    Path(log_dir).mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    fh = RotatingFileHandler(Path(log_dir) / "agent.log", maxBytes=5_000_000, backupCount=10, encoding="utf-8")
+    fh.setFormatter(fmt)
+    eh = RotatingFileHandler(Path(log_dir) / "hibak.log", maxBytes=5_000_000, backupCount=10, encoding="utf-8")
+    eh.setLevel(logging.ERROR)
+    eh.setFormatter(fmt)
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    for h in (fh, eh, sh):
+        root.addHandler(h)
+    for noisy in ("googleapiclient", "urllib3", "httpx", "faster_whisper"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def load_config(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def headers_for(cfg) -> list:
+    h = ["Feldolgozva", "E-mail dátum", "Tárgy", "Feladó"]
+    h += [f["label"] for f in cfg["extraction"]["fields"]]
+    h += ["Van rendelés", "Ellenőrizendő", "Hangfájl link"]
+    if cfg["extraction"].get("include_transcript", True):
+        h.append("Átirat")
+    h.append("Gmail azonosító")
+    return h
+
+
+def build_row(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) -> list:
+    row = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), pe.date, pe.subject, pe.sender]
+    row += [data.get(f["key"], "") or "" for f in cfg["extraction"]["fields"]]
+    row += ["igen" if data.get("van_rendeles", True) else "NEM", data.get("bizonytalan", ""), link or ""]
+    if cfg["extraction"].get("include_transcript", True):
+        row.append(transcript[:45000])  # Sheets cellakorlát: 50 000 karakter
+    row.append(pe.message_id)
+    return row
+
+
+def app_version() -> str:
+    for base in (ROOT, Path(getattr(sys, "_MEIPASS", ROOT))):
+        f = base / "VERSION"
+        if f.exists():
+            return f.read_text(encoding="utf-8").strip()
+    return "ismeretlen"
+
+
+def build_query(g: dict) -> str:
+    q = g["query"]
+    if g.get("lookback_days"):
+        q += f" newer_than:{int(g['lookback_days'])}d"
+    if g.get("start_date"):
+        q += f" after:{g['start_date']}"
+    return q
+
+
+class Pipeline:
+    def __init__(self, cfg, gmail, transcriber, extractor, sink, state):
+        self.cfg, self.gmail, self.tr, self.ex, self.sink, self.state = (
+            cfg, gmail, transcriber, extractor, sink, state)
+
+    def process(self, pe: ParsedEmail):
+        acfg = self.cfg["audio"]
+        link = pick_audio_link(pe.links, acfg.get("link_patterns", []))
+        if link:
+            log.info("Hanglink: %s", link)
+            path = audio.download_link(link, pe.message_id, acfg["download_dir"],
+                                       acfg.get("download_timeout_seconds", 120), acfg.get("extra_headers"))
+        elif acfg.get("use_attachments", True) and pe.audio_attachments:
+            att = pe.audio_attachments[0]
+            log.info("Hang csatolmány: %s", att.filename)
+            path = audio.save_bytes(self.gmail.get_attachment(pe.message_id, att.attachment_id),
+                                    pe.message_id, att.filename, acfg["download_dir"])
+        else:
+            raise RuntimeError(f"Nem találtam hangfájlt a levélben. Linkek: {pe.links[:10]}")
+        try:
+            transcript = self.tr.transcribe(path)
+            if not transcript.strip():
+                raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
+            data = self.ex.extract(transcript, pe.text)
+            self.sink.append(build_row(self.cfg, pe, data, link, transcript))
+            log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
+        finally:
+            if not acfg.get("keep_audio_files", True):
+                Path(path).unlink(missing_ok=True)
+
+    def run_once(self):
+        g = self.cfg["gmail"]
+        max_att = self.cfg["runtime"].get("max_attempts", 3)
+        subj_rx = re.compile(g["subject_regex"], re.I) if g.get("subject_regex") else None
+        ids = self.gmail.search(build_query(g))
+        new = [i for i in ids if self.state.should_process(i, max_att)]
+        if new:
+            log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
+        for mid in reversed(new):  # legrégebbi először
+            if _stop:
+                break
+            pe = parse_gmail_message(self.gmail.get(mid))
+            if subj_rx and not subj_rx.search(pe.subject):
+                self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
+                continue
+            try:
+                self.process(pe)
+                self.state.mark_ok(mid, pe.subject)
+                self.gmail.add_label(mid, g.get("processed_label"))
+            except Exception as e:
+                log.exception("Hiba a levél feldolgozásakor (%s, %s): %s", mid, pe.subject, e)
+                self.state.mark_error(mid, pe.subject, e)
+                if self.state.attempts(mid) >= max_att:
+                    log.error("Feladva %d próba után: %s", max_att, pe.subject)
+                    self.gmail.add_label(mid, g.get("error_label"))
+
+
+def _handle_stop(*_):
+    global _stop
+    _stop = True
+    log.info("Leállítás kérése, a folyamatban lévő levél után kilépek...")
+
+
+def run_test(cfg, real_claude: bool):
+    """Teszt mód: nincs Gmail, nincs hangfájl, kamu átirat -> kinyerés -> CSV."""
+    from .extract import Extractor, FakeExtractor
+    transcript = (ROOT / "tests" / "minta_atirat.txt").read_text(encoding="utf-8")
+    email_html = (ROOT / "tests" / "minta_email.html").read_text(encoding="utf-8")
+    from .email_parse import extract_links, html_to_text
+    pe = ParsedEmail(message_id="TESZT-" + datetime.now().strftime("%H%M%S"),
+                     subject="Sikeres telefonos értékesítés - TESZT", sender="teszt@pelda.hu",
+                     date=datetime.now().isoformat(timespec="seconds"),
+                     html=email_html, text=html_to_text(email_html),
+                     links=extract_links("", email_html))
+    link = pick_audio_link(pe.links, cfg["audio"]["link_patterns"])
+    log.info("Talált linkek: %s", pe.links)
+    log.info("Kiválasztott hanglink: %s", link)
+    if real_claude:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            sys.exit("Nincs ANTHROPIC_API_KEY környezeti változó.")
+        ex = Extractor(cfg["extraction"])
+    else:
+        ex = FakeExtractor(cfg["extraction"])
+    data = ex.extract(transcript, pe.text)
+    log.info("Kinyert adatok: %s", data)
+    out_cfg = dict(cfg["output"]) if os.environ.get("TESZT_ELES_KIMENET") else {"type": "csv", "csv": cfg["output"]["csv"]}
+    sink = make_sink(out_cfg, headers_for(cfg))
+    sink.append(build_row(cfg, pe, data, link, transcript))
+    log.info("Teszt sor kiírva (%s)", out_cfg["type"])
+
+
+def load_api_key():
+    """Claude API kulcs: környezeti változóból, vagy a secrets/anthropic_api_key.txt fájlból."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        f = ROOT / "secrets" / "anthropic_api_key.txt"
+        if f.exists():
+            os.environ["ANTHROPIC_API_KEY"] = f.read_text(encoding="utf-8").strip()
+
+
+def build_pipeline(cfg):
+    from .extract import Extractor
+    from .gmail_client import GmailClient
+    from .transcribe import Transcriber
+    state = StateStore(cfg["runtime"]["state_db"])
+    gmail = GmailClient(cfg["gmail"]["credentials_file"], cfg["gmail"]["token_file"])
+    return Pipeline(cfg, gmail, Transcriber(cfg["transcription"]), Extractor(cfg["extraction"]),
+                    make_sink(cfg["output"], headers_for(cfg)), state)
+
+
+def run_check(cfg):
+    """Beállítás-ellenőrzés: végigpróbál minden kapcsolatot, és érthetően kiírja az eredményt."""
+    results = []
+
+    def step(name, fn):
+        print(f"\n--- {name} ...", flush=True)
+        try:
+            msg = fn()
+            results.append((name, True, msg or ""))
+            print(f"    RENDBEN {msg or ''}")
+        except Exception as e:
+            err = str(e)
+            if "authentication" in err.lower() or "api_key" in err.lower():
+                err = "Nincs Claude API kulcs: tedd a kulcsot a secrets\\anthropic_api_key.txt fájlba"
+            elif "huggingface" in err.lower() or "403" in err:
+                err += " (a beszédfelismerő modell letöltése nem sikerült: van internet?)"
+            results.append((name, False, err))
+            e = err
+            print(f"    HIBA: {e}")
+            log.exception("Ellenőrzés hiba: %s", name)
+
+    def gmail():
+        from .gmail_client import GmailClient
+        g = GmailClient(cfg["gmail"]["credentials_file"], cfg["gmail"]["token_file"])
+        return f"({len(g.search(build_query(cfg['gmail'])))} illeszkedő levél)"
+
+    def sheet():
+        make_sink(cfg["output"], headers_for(cfg))
+        return f"({cfg['output']['type']})"
+
+    def claude():
+        from .extract import Extractor
+        d = Extractor(cfg["extraction"]).extract("Szabó Péter vagyok, a 2100 Gödöllő, Fő utca 1. alá kérek két dobozt.")
+        return f"(próba név: {d.get('vevo_nev')})"
+
+    def whisper():
+        from .transcribe import Transcriber
+        t = Transcriber(cfg["transcription"])
+        if t.provider == "local":
+            t._local_model()
+        return "(első alkalommal a modell letöltése több percig tarthat)"
+
+    step("1. Gmail kapcsolat (első alkalommal böngészőben jóvá kell hagyni)", gmail)
+    step("2. Táblázat kapcsolat", sheet)
+    step("3. Claude API", claude)
+    step("4. Beszédfelismerő modell", whisper)
+    print("\n========== ÖSSZEGZÉS ==========")
+    for name, ok, msg in results:
+        print(f"{'OK  ' if ok else 'HIBA'}  {name}  {'' if ok else msg}")
+    return all(ok for _, ok, _ in results)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=str(ROOT / "config.yaml"))
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--test", action="store_true")
+    ap.add_argument("--real-claude", action="store_true")
+    ap.add_argument("--check", action="store_true", help="beállítások ellenőrzése")
+    args = ap.parse_args()
+
+    os.chdir(ROOT)  # relatív útvonalak a program mappájához képest
+    cfg = load_config(args.config)
+    setup_logging(cfg["runtime"]["log_dir"])
+    load_api_key()
+    if args.test:
+        return run_test(cfg, args.real_claude)
+    if args.check:
+        ok = run_check(cfg)
+        if getattr(sys, "frozen", False):
+            input("\nNyomj Entert a bezáráshoz...")
+        sys.exit(0 if ok else 1)
+
+    signal.signal(signal.SIGINT, _handle_stop)
+    signal.signal(signal.SIGTERM, _handle_stop)
+    # Induláskor (pl. gépindításkor) még nem biztos, hogy van internet: újrapróbálja.
+    wait = 30
+    while True:
+        try:
+            pipe = build_pipeline(cfg)
+            break
+        except FileNotFoundError:
+            raise
+        except Exception as e:
+            log.exception("Indulási hiba, %d mp múlva újra: %s", wait, e)
+            time.sleep(wait)
+            wait = min(wait * 2, 900)
+    log.info("Agent elindult (verzió: %s). Keresés: %s", app_version(), build_query(cfg["gmail"]))
+    interval = cfg["gmail"].get("poll_interval_seconds", 60)
+    backoff = interval
+    while not _stop:
+        try:
+            pipe.run_once()
+            backoff = interval
+        except Exception as e:  # pl. nincs internet: vár és újrapróbál, nem áll le
+            log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
+            backoff = min(backoff * 2, 1800)
+        if args.once:
+            break
+        for _ in range(int(backoff)):
+            if _stop:
+                break
+            time.sleep(1)
+    log.info("Agent leállt.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,89 @@
+# ======================================================================
+# Rendelésrögzítő agent konfiguráció
+# Másold le config.yaml néven, és azt szerkeszd.
+# A [TIPP] jelölésű értékek feltételezések: a minta e-mail és hangfájl
+# alapján pontosítani kell őket.
+# ======================================================================
+
+gmail:
+  credentials_file: secrets/gmail_credentials.json   # Google Cloud Console-ból letöltött OAuth kliens
+  token_file: secrets/gmail_token.json               # első bejelentkezéskor jön létre automatikusan
+  # Gmail keresőkifejezés, pontosan úgy, mint a Gmail keresőmezőjében. [TIPP]
+  query: 'subject:"Sikeres telefonos értékesítés"'
+  # Visszamenőleg ennyi nap leveleit nézi át minden körben. Ha a gép ki volt kapcsolva,
+  # bekapcsolás után ezen az időablakon belül minden kimaradt levelet automatikusan pótol.
+  lookback_days: 30
+  # Ennél korábbi leveleket soha nem dolgoz fel (ÉÉÉÉ/HH/NN). Az első indítás napjára érdemes
+  # állítani, hogy ne töltse be a régi rendeléseket. Üres = nincs ilyen korlát.
+  start_date: ''
+  # Opcionális plusz szűrés a tárgyra (regex, kis/nagybetű nem számít). Üres = nincs.
+  subject_regex: 'sikeres\s+telefonos\s+értékesítés'
+  poll_interval_seconds: 60
+  # Feldolgozás után ezt a címkét teszi a levélre (üres = nem címkéz).
+  processed_label: 'Rendelés-feldolgozva'
+  # Hiba esetén ezt a címkét teszi rá.
+  error_label: 'Rendelés-HIBA'
+
+audio:
+  # A levélben lévő linkek közül az elsőt választja, ami illeszkedik valamelyik mintára. [TIPP]
+  link_patterns:
+    - '\.(mp3|wav|m4a|ogg|opus|wma|aac|flac)(\?|$)'
+    - '(recording|record|hangfelvetel|felvetel|audio|download)'
+  # Ha nincs link, de van hangfájl csatolmány, azt használja.
+  use_attachments: true
+  download_dir: data/audio
+  keep_audio_files: true
+  download_timeout_seconds: 120
+  # Ha a linkhez bejelentkezés/fejléc kell (pl. API token), ide írható. [TIPP]
+  extra_headers: {}
+
+transcription:
+  provider: local            # local = faster-whisper a gépen (az adat nem megy ki); openai = OpenAI Whisper API
+  language: hu
+  local_model: large-v3      # gyengébb gépen: medium vagy small (gyorsabb, pontatlanabb)
+  device: cpu                # NVIDIA kártya esetén: cuda
+  compute_type: int8         # cpu: int8, cuda: float16
+  openai_model: whisper-1    # csak provider: openai esetén
+
+extraction:
+  # claude-opus-5-5 = legpontosabb (kb. 15-20 Ft/hívás); claude-sonnet-5-5 = kb. fele ár;
+  # claude-haiku-5-5 = filléres, egyszerű hívásoknál próbáld ki, elég-e.
+  model: claude-opus-5-5
+  max_tokens: 16000
+  # A kinyerendő mezők. A táblázat oszlopai is ebben a sorrendben lesznek. [TIPP]
+  fields:
+    - {key: vevo_nev,        label: "Vevő neve",          description: "A megrendelő teljes neve"}
+    - {key: telefon,         label: "Telefonszám",        description: "Telefonszám, +36 formátumra hozva, ha lehet"}
+    - {key: email,           label: "E-mail",             description: "E-mail cím, ha elhangzik"}
+    - {key: iranyitoszam,    label: "Irányítószám",       description: "Szállítási cím irányítószáma"}
+    - {key: varos,           label: "Település",          description: "Szállítási cím települése"}
+    - {key: utca_hazszam,    label: "Utca, házszám",      description: "Közterület, házszám, emelet/ajtó"}
+    - {key: szamlazasi_cim,  label: "Számlázási cím",     description: "Csak ha eltér a szállítási címtől"}
+    - {key: termekek,        label: "Termékek",           description: "Termék neve x darabszám, pontosvesszővel elválasztva"}
+    - {key: vegosszeg,       label: "Végösszeg (Ft)",     description: "A végösszeg számként, ha elhangzik"}
+    - {key: fizetesi_mod,    label: "Fizetési mód",       description: "Pl. utánvét, átutalás, kártya"}
+    - {key: szallitasi_mod,  label: "Szállítási mód",     description: "Pl. futár, csomagpont"}
+    - {key: megjegyzes,      label: "Megjegyzés",         description: "Egyéb kérés, időpont, kiszállítási megjegyzés"}
+  # Ezek mindig bekerülnek a sor végére:
+  include_transcript: true   # a teljes átirat egy oszlopban (ellenőrzéshez hasznos)
+
+output:
+  type: google_sheets        # google_sheets | excel_online | csv
+  google_sheets:
+    service_account_file: secrets/google_service_account.json
+    spreadsheet_id: 'IDE_A_TABLAZAT_AZONOSITOJA'   # a táblázat URL-jéből: /d/<EZ>/edit
+    worksheet: 'Rendelések'
+  excel_online:              # Microsoft 365 alternatíva (Graph API)
+    tenant_id: ''
+    client_id: ''
+    client_secret_env: 'EXCEL_CLIENT_SECRET'       # a titkot környezeti változóban tárold
+    drive_user: 'valaki@ceg.hu'                     # kinek a OneDrive-ján van a fájl
+    file_path: '/Rendelesek.xlsx'
+    table_name: 'Rendelesek'
+  csv:
+    path: data/rendelesek.csv
+
+runtime:
+  state_db: data/state.sqlite
+  log_dir: logs
+  max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet

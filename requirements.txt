@@ -1,0 +1,15 @@
+# Gmail
+google-api-python-client>=2.100
+google-auth>=2.23
+google-auth-oauthlib>=1.1
+# Google Sheets
+gspread>=6.0
+# Claude API
+anthropic>=2.20,<3
+# Letöltés, konfiguráció
+requests>=2.31
+PyYAML>=6.0
+# Helyi beszédfelismerés (Whisper). Ha OpenAI API-t használsz helyette, ez elhagyható.
+faster-whisper>=1.0
+# Csak Excel Online (Microsoft 365) kimenethez kell:
+# msal>=1.28

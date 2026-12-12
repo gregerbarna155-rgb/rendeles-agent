@@ -1,0 +1,70 @@
+"""Gmail API elérés (OAuth, olvasás, címkézés)."""
+import base64
+import logging
+import os
+
+log = logging.getLogger(__name__)
+SCOPES = ["https://www.googleapis.com/auth/gmail.modify"]  # olvasás + címkézés (törölni nem tud)
+
+
+class GmailClient:
+    def __init__(self, credentials_file: str, token_file: str):
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        from googleapiclient.discovery import build
+
+        creds = None
+        if os.path.exists(token_file):
+            creds = Credentials.from_authorized_user_file(token_file, SCOPES)
+        if not creds or not creds.valid:
+            if creds and creds.expired and creds.refresh_token:
+                creds.refresh(Request())
+            else:
+                if not os.path.exists(credentials_file):
+                    raise FileNotFoundError(
+                        f"Hiányzik a Gmail OAuth fájl: {credentials_file} (lásd TELEPITES.md, 2. lépés)")
+                flow = InstalledAppFlow.from_client_secrets_file(credentials_file, SCOPES)
+                creds = flow.run_local_server(port=0)  # böngészőben kell egyszer jóváhagyni
+            os.makedirs(os.path.dirname(token_file) or ".", exist_ok=True)
+            with open(token_file, "w", encoding="utf-8") as f:
+                f.write(creds.to_json())
+        self.svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
+        self._label_cache = {}
+
+    def search(self, query: str, max_results: int = 50) -> list:
+        ids, token = [], None
+        while True:
+            resp = self.svc.users().messages().list(
+                userId="me", q=query, maxResults=max_results, pageToken=token).execute()
+            ids += [m["id"] for m in resp.get("messages", [])]
+            token = resp.get("nextPageToken")
+            if not token or len(ids) >= 500:
+                return ids
+
+    def get(self, message_id: str) -> dict:
+        return self.svc.users().messages().get(userId="me", id=message_id, format="full").execute()
+
+    def get_attachment(self, message_id: str, attachment_id: str) -> bytes:
+        att = self.svc.users().messages().attachments().get(
+            userId="me", messageId=message_id, id=attachment_id).execute()
+        return base64.urlsafe_b64decode(att["data"])
+
+    def _label_id(self, name: str) -> str:
+        if name in self._label_cache:
+            return self._label_cache[name]
+        for lb in self.svc.users().labels().list(userId="me").execute().get("labels", []):
+            self._label_cache[lb["name"]] = lb["id"]
+        if name not in self._label_cache:
+            lb = self.svc.users().labels().create(userId="me", body={"name": name}).execute()
+            self._label_cache[name] = lb["id"]
+        return self._label_cache[name]
+
+    def add_label(self, message_id: str, name: str):
+        if not name:
+            return
+        try:
+            self.svc.users().messages().modify(
+                userId="me", id=message_id, body={"addLabelIds": [self._label_id(name)]}).execute()
+        except Exception as e:  # a címkézés nem kritikus
+            log.warning("Nem sikerült címkézni (%s): %s", name, e)
