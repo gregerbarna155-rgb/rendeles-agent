@@ -8,18 +8,16 @@
 gmail:
   credentials_file: secrets/gmail_credentials.json   # Google Cloud Console-ból letöltött OAuth kliens
   token_file: secrets/gmail_token.json               # első bejelentkezéskor jön létre automatikusan
-  # Gmail keresőkifejezés, pontosan úgy, mint a Gmail keresőmezőjében. [TIPP]
-  # A Jaguár kampány levelei (a tárgy pl. "... Sikeres értékesítés - bejövő vonalon - Spray -
-  # 5990-9990 ft - 5990 - robot kapcsolta - JAGUÁR - átveszi?: ..."). A TESZT leveleket kihagyja.
-  query: 'subject:"Sikeres értékesítés" subject:JAGUÁR -subject:TESZT'
-  # Visszamenőleg ennyi nap leveleit nézi át minden körben. Ha a gép ki volt kapcsolva,
-  # bekapcsolás után ezen az időablakon belül minden kimaradt levelet automatikusan pótol.
+  # Gmail keresőkifejezés, pontosan úgy, mint a Gmail keresőmezőjében.
+  # Csak az "ÚJ - ÁDÁM HANGGAL - Sikeres értékesítés ..." tárgyú leveleket dolgozza fel.
+  query: 'subject:"ÚJ - ÁDÁM HANGGAL - Sikeres értékesítés" -subject:TESZT'
+  # Visszamenőleg ennyi nap leveleit nézi át (kikapcsolt gép után ezeket pótolja).
+  # Figyelem: a hangfelvétel-linkek egy idő után lejárnak, a nagyon régi leveleket már nem tudja letölteni.
   lookback_days: 30
-  # Ennél korábbi leveleket soha nem dolgoz fel (ÉÉÉÉ/HH/NN). Az első indítás napjára érdemes
-  # állítani, hogy ne töltse be a régi rendeléseket. Üres = nincs ilyen korlát.
+  # Ennél korábbi leveleket soha nem dolgoz fel (ÉÉÉÉ/HH/NN). Élesítéskor állítsd az indulás napjára.
   start_date: ''
-  # Opcionális plusz szűrés a tárgyra (regex, kis/nagybetű nem számít). Üres = nincs.
-  subject_regex: 'sikeres\s+értékesítés.*jagu[aá]r'
+  # Pontos tárgyellenőrzés (a tárgynak ezzel kell kezdődnie; "Fwd:" előtag megengedett).
+  subject_regex: '^\s*(fwd?:\s*)?új\s*-\s*ádám\s+hanggal\s*-\s*sikeres\s+értékesítés'
   poll_interval_seconds: 60
   # Feldolgozás után ezt a címkét teszi a levélre (üres = nem címkéz).
   processed_label: 'Rendelés-feldolgozva'
