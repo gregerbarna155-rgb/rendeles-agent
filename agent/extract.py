@@ -77,3 +77,130 @@ class FakeExtractor:
         out.update(megjegyzes="(KAMU kinyerés, teszt mód API kulcs nélkül)",
                    bizonytalan="teszt", van_rendeles=True)
         return out
+
+
+def _json_from_text(text: str) -> dict:
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[text.find("{"):]
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < 0:
+        raise RuntimeError(f"Nem JSON választ kaptam: {text[:200]}")
+    return json.loads(text[start:end + 1])
+
+
+class ClaudeCliExtractor:
+    """Kinyerés a gépre telepített Claude Code programmal (claude -p), a saját Claude
+    előfizetéssel, API kulcs nélkül. Teszteléshez / saját gépre való; ügyfélnél az API ajánlott."""
+
+    def __init__(self, cfg: dict):
+        import shutil
+        self.cfg = cfg
+        self.schema = build_schema(cfg["fields"])
+        cmd = cfg.get("claude_cli_command") or "claude"
+        self.exe = shutil.which(cmd)
+        if not self.exe:
+            raise RuntimeError("Nem találom a Claude Code programot (claude). Telepítsd: "
+                               "https://claude.com/claude-code, majd jelentkezz be egyszer a 'claude' paranccsal.")
+
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+        import os
+        import subprocess
+        import tempfile
+        user = f"<atirat>\n{transcript}\n</atirat>"
+        if subject:
+            user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
+        if email_text.strip():
+            user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
+        user += ("\n\nVálaszolj KIZÁRÓLAG egyetlen JSON objektummal (semmi más szöveg), "
+                 "amely pontosan ennek a JSON sémának felel meg:\n"
+                 + json.dumps(self.schema, ensure_ascii=False))
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write(SYSTEM)
+            sys_file = f.name
+        try:
+            args = [self.exe, "-p", "--output-format", "json", "--tools", "",
+                    "--system-prompt-file", sys_file,
+                    "--model", self.cfg.get("claude_cli_model", "haiku")]
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            p = subprocess.run(args, input=user, capture_output=True, text=True, encoding="utf-8",
+                               timeout=self.cfg.get("claude_cli_timeout_seconds", 300),
+                               creationflags=flags)
+        finally:
+            os.unlink(sys_file)
+        try:
+            out = json.loads(p.stdout)
+        except Exception:
+            raise RuntimeError(f"Claude Code hiba (kód {p.returncode}): {(p.stderr or p.stdout)[:300]}")
+        if out.get("is_error"):
+            raise RuntimeError(f"Claude Code hiba: {str(out.get('result'))[:300]} "
+                               "(be vagy jelentkezve? futtasd egyszer a 'claude' parancsot)")
+        if isinstance(out.get("structured_output"), dict):
+            return out["structured_output"]
+        return _json_from_text(out.get("result", ""))
+
+
+class EmailOnlyExtractor:
+    """MI nélküli kinyerés: csak a VCC levél mezőiből (Név, Cím, Ár) és a tárgyból.
+    Végső tartalék, ha sem API kulcs, sem Claude Code nincs. A státuszt nem tudja, ezért 'Bizonytalan'."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+        import re
+        out = {f["key"]: "" for f in self.cfg["fields"]}
+
+        def field(label):
+            m = re.search(label + r"\s*:\s*(.+)", email_text or "", re.I)
+            return m.group(1).strip() if m else ""
+
+        out["vevo_nev"] = field(r"N[eé]v")
+        cim = field(r"C[ií]m")
+        m = re.search(r"\b(\d{4})\s*,?\s*([A-ZÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüű\-]+)\s*,?\s*(.*)", cim)
+        if m:
+            out["iranyitoszam"], out["telepules"], out["cim"] = m.group(1), m.group(2), m.group(3).strip(" ,")
+        else:
+            out["cim"] = cim
+        ar = re.sub(r"[^\d]", "", field(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si [aá]r"))
+        if ar:
+            out["ar"] = f"{int(ar):,} Ft".replace(",", " ")
+        m = re.search(r"vonalon\s*-\s*([^-]+?)\s*-", subject or "", re.I)
+        if m and "termek" in out:
+            out["termek"] = m.group(1).strip()
+        out["statusz"] = "Bizonytalan"
+        if "megjegyzes" in out:
+            out["megjegyzes"] = "(Csak a levélből kitöltve, MI nélkül: ellenőrizni a hangfelvétel alapján)"
+        out["bizonytalan"] = "MI nélküli kitöltés"
+        out["van_rendeles"] = True
+        return out
+
+
+class FallbackExtractor:
+    """Előbb az elsődleges kinyerőt próbálja, hiba esetén a levél alapú tartalékot."""
+
+    def __init__(self, primary, fallback):
+        self.primary, self.fallback = primary, fallback
+
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+        try:
+            return self.primary.extract(transcript, email_text, subject)
+        except Exception as e:
+            log.warning("MI kinyerés nem sikerült (%s), csak a levélből töltöm ki", e)
+            return self.fallback.extract(transcript, email_text, subject)
+
+
+def make_extractor(cfg: dict):
+    """extraction.provider: api (Claude API kulcs) | claude_code (saját gépen, előfizetéssel) | email_only"""
+    prov = (cfg.get("provider") or "api").lower()
+    if prov == "email_only":
+        return EmailOnlyExtractor(cfg)
+    if prov in ("claude_code", "claude_cli"):
+        try:
+            prim = ClaudeCliExtractor(cfg)
+        except RuntimeError as e:
+            log.warning("%s -> csak a levélből töltöm ki az adatokat", e)
+            return EmailOnlyExtractor(cfg)
+        return FallbackExtractor(prim, EmailOnlyExtractor(cfg))
+    return Extractor(cfg)

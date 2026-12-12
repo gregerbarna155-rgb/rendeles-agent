@@ -276,12 +276,12 @@ def load_api_key():
 
 
 def build_pipeline(cfg):
-    from .extract import Extractor
+    from .extract import make_extractor
     from .gmail_client import GmailClient
     from .transcribe import Transcriber
     state = StateStore(cfg["runtime"]["state_db"])
     gmail = GmailClient(cfg["gmail"]["credentials_file"], cfg["gmail"]["token_file"])
-    return Pipeline(cfg, gmail, Transcriber(cfg["transcription"]), Extractor(cfg["extraction"]),
+    return Pipeline(cfg, gmail, Transcriber(cfg["transcription"]), make_extractor(cfg["extraction"]),
                     make_sink(cfg["output"], headers_for(cfg)), state)
 
 
@@ -316,8 +316,8 @@ def run_check(cfg):
         return f"({cfg['output']['type']})"
 
     def claude():
-        from .extract import Extractor
-        d = Extractor(cfg["extraction"]).extract("Szabó Péter vagyok, a 2100 Gödöllő, Fő utca 1. alá kérek két dobozt.")
+        from .extract import make_extractor
+        d = make_extractor(cfg["extraction"]).extract("Szabó Péter vagyok, a 2100 Gödöllő, Fő utca 1. alá kérek két dobozt.")
         return f"(próba név: {d.get('vevo_nev')})"
 
     def whisper():

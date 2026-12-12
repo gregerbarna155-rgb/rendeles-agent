@@ -72,6 +72,17 @@ Utána nyiss **új** parancssort. A kulcsot ne írd a config fájlba és ne kül
 
 Költség hívásonként (kb. 5 perces beszélgetés): Opus 5.5 kb. 15–20 Ft, Sonnet 5.5 kb. 8–10 Ft, Haiku 5.5 1 Ft alatt. A modellt az `extraction.model` sorban lehet váltani.
 
+## 4/B. API kulcs nélkül: Claude Code a saját előfizetéssel (saját gépes teszthez)
+
+A `config.yaml`-ban `extraction.provider: claude_code` (ez az alapbeállítás a béta verzióban).
+1. PowerShellben telepítsd a Claude Code-ot: `irm https://claude.ai/install.ps1 | iex`
+2. Nyiss egy új PowerShell ablakot, írd be: `claude`, és jelentkezz be a Claude fiókoddal (egyszer kell).
+   Utána az ablakot bezárhatod.
+3. Ennyi: a program a `claude` paranccsal dolgozza fel a hívásokat, API kulcs nem kell.
+   Ha a Claude Code nem elérhető, a sor a levél adataiból (Név, Cím, Ár) töltődik ki, „Bizonytalan” státusszal.
+
+Éles, ügyfélgépes üzemhez a `provider: api` (4. pont) ajánlott.
+
 ## 5. Beszédfelismerés (Whisper)
 
 Alapból **helyben fut** a gépen (`transcription.provider: local`), így a hangfelvétel nem kerül ki külső szolgáltatóhoz. Első indításkor letölti a modellt (~3 GB a `large-v3`).
