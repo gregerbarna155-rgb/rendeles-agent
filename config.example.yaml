@@ -55,9 +55,10 @@ transcription:
   openai_model: whisper-1    # csak provider: openai esetén
 
 extraction:
-  # claude-opus-5-5 = legpontosabb (kb. 15-20 Ft/hívás); claude-sonnet-5-5 = kb. fele ár;
-  # claude-haiku-5-5 = filléres, egyszerű hívásoknál próbáld ki, elég-e.
-  model: claude-opus-5-5
+  # 6 valódi Jaguár hívással tesztelve (2026.12.12) a Haiku, Sonnet és Opus gyakorlatilag
+  # ugyanolyan pontos volt (32-33/36 mező); a hibák a beszédfelismerésből jöttek (ritka nevek).
+  # claude-haiku-5-5: 1 Ft alatt/hívás; claude-sonnet-5-5: kb. 8 Ft; claude-opus-5-5: kb. 17 Ft.
+  model: claude-haiku-5-5
   max_tokens: 16000
   # A kinyerendő mezők. A táblázat oszlopai is ebben a sorrendben lesznek. [TIPP]
   # A kinyerendő mezők (a "key" nevekre az output.columns {kulcs} sablonjai hivatkoznak).

@@ -45,7 +45,7 @@ class Extractor:
         if email_text.strip():
             user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
         resp = self.client.messages.create(
-            model=self.cfg.get("model", "claude-opus-5-5"),
+            model=self.cfg.get("model", "claude-haiku-5-5"),
             max_tokens=self.cfg.get("max_tokens", 16000),
             system=SYSTEM,
             output_config={"format": {"type": "json_schema", "schema": self.schema}},
