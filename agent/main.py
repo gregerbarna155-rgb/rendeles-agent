@@ -125,15 +125,27 @@ def build_row(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) -> l
         row.append(pe.message_id)
         return row
     ctx = _Default(build_context(cfg, pe, data, link, transcript))
+    no_order = not data.get("van_rendeles", True)
+    statusz = str(ctx.get("statusz", "") or "")
     row = []
     for c in cols:
         v = c.get("value", "")
+        # rendelés nélküli hívásnál (pl. Elutasítja) az eredeti táblában egy rövid megjegyzés áll itt
+        if no_order and c.get("if_no_order") is not None:
+            v = c["if_no_order"]
         if isinstance(v, bool):
             row.append(v)
             continue
         v = str(v).format_map(ctx).strip()
-        if v.upper() in ("TRUE", "FALSE") and c.get("checkbox"):
-            row.append(v.upper() == "TRUE")
+        if c.get("checkbox"):
+            pat = c.get("checked_if_status")
+            if pat:
+                row.append(bool(re.search(pat, statusz, re.IGNORECASE)))
+            else:
+                row.append(v.upper() == "TRUE")
+        elif c.get("number"):
+            digits = re.sub(r"[^\d]", "", v.split(",")[0])
+            row.append(int(digits) if digits else v)
         else:
             row.append(v)
     return row

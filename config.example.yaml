@@ -130,16 +130,17 @@ output:
   # bizonytalan, megjegyzes_es_ellenorzes, és a fenti szabályok nevei.
   columns:
     - {header: 'Státusz jelölő',         value: '{statusz}'}
-    - {header: 'Checkbox',               value: 'FALSE', checkbox: true}
+    # checked_if_status: ha megadod (pl. '^Kérte'), az ilyen státuszú soroknál bepipálja; üresen hagyva mindig üres marad
+    - {header: 'Checkbox',               value: 'FALSE', checkbox: true, checked_if_status: ''}
     - {header: 'Dátum',                  value: '{email_datum}'}
-    - {header: 'Ügyfél neve',            value: '{vevo_nev}'}
+    - {header: 'Ügyfél neve',            value: '{vevo_nev}', if_no_order: 'Nem rendelte meg!'}
     - {header: 'Irányítószám',           value: '{iranyitoszam}'}
     - {header: 'Település',              value: '{telepules}'}
     - {header: 'Cím',                    value: '{cim}'}
     - {header: 'Telefonszám',            value: '{telefon}'}
     - {header: 'E-mail cím',             value: '{email}'}
     - {header: 'Termék',                 value: '{termek}'}
-    - {header: 'Ár',                     value: '{ar}'}
+    - {header: 'Ár',                     value: '{ar}', number: true}   # számként írja (a táblában "9 990 Ft" formátum)
     - {header: 'Megjegyzés',             value: '{megjegyzes_es_ellenorzes}'}
     - {header: 'Rekord azonosító',       value: '{rekord_azonosito}'}
     - {header: 'Kapcsolás típusa',       value: '{kapcsolas_tipus}'}
