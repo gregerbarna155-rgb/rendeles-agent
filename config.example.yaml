@@ -37,8 +37,10 @@ audio:
   unwrap_tracking_links: true
   # Ha nincs link, de van hangfájl csatolmány, azt használja.
   use_attachments: true
+  # A hangfájl a program saját mappájába töltődik (C:\RendelesAgent\data\audio), külön engedély nem kell.
   download_dir: data/audio
-  keep_audio_files: true
+  # false = feldolgozás után (hiba esetén is) azonnal törli a hangfájlt. true = megtartja (hibakereséshez).
+  keep_audio_files: false
   download_timeout_seconds: 120
   # Ha a linkhez bejelentkezés/fejléc kell (pl. API token), ide írható. [TIPP]
   extra_headers: {}

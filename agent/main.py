@@ -196,7 +196,7 @@ class Pipeline:
             self.sink.append(build_row(self.cfg, pe, data, link, transcript))
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
         finally:
-            if not acfg.get("keep_audio_files", True):
+            if not acfg.get("keep_audio_files", False):
                 Path(path).unlink(missing_ok=True)
 
     def run_once(self):
