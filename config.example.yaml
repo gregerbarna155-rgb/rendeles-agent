@@ -83,7 +83,10 @@ output:
   date_format: '%Y.%m.%d %H:%M:%S'   # a lap "Dátum" oszlopának formátuma
   google_sheets:
     service_account_file: secrets/google_service_account.json
-    spreadsheet_id: '1b9a7Qhvg-0hUwThBLcNUTuQci0-f-aF2Kqz3NvJg1q0'   # "VCC Bejövő sikeres"
+    # TESZT táblázat ("Rendelésrögzítő TESZT"). Az első futáskor a program beírja a fejlécet.
+    spreadsheet_id: '1ls2wQa9Rnx9TInIVOsYu9jvgfuGhzJmLdgUybbDYUNY'
+    # ÉLES táblázat ("VCC Bejövő sikeres"): ha a teszt rendben van, ezt írd a fenti sorba:
+    # spreadsheet_id: '1b9a7Qhvg-0hUwThBLcNUTuQci0-f-aF2Kqz3NvJg1q0'
     worksheet: 'Jaguár'
     # Ha ebben az oszlopban már szerepel a levél Gmail azonosítója, nem írja be újra.
     dedupe_column: 'Gmail üzenetazonosító'
