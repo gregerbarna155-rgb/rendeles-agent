@@ -83,6 +83,13 @@ output:
     worksheet: 'Jaguár'
     # Ha ebben az oszlopban már szerepel a levél Gmail azonosítója, nem írja be újra.
     dedupe_column: 'Gmail üzenetazonosító'
+    # auto = ha a levélhez már van sor a lapon (pl. a külső cég robotja beírta), akkor csak az
+    #        üres celláit tölti ki (meglévő adatot nem ír felül); ha nincs, új sort ír az aljára.
+    # append = mindig új sort ír.
+    mode: auto
+    # Ha egy meglévő sorban ezek mind ki vannak töltve, a levelet kész-nek tekinti, és nem
+    # dolgozza fel újra (nem fizetünk feleslegesen az átiratért és a Claude-ért).
+    complete_when_filled: ['Ügyfél neve', 'Cím', 'Telefonszám']
   excel_online:              # Microsoft 365 alternatíva (Graph API), most nem használt
     tenant_id: ''
     client_id: ''

@@ -32,16 +32,44 @@ class GoogleSheetsSink:
         dc = cfg.get("dedupe_column")
         if dc and dc in headers:
             self.dedupe_col = headers.index(dc) + 1
-        self._ids, self._ids_at = set(), 0
+        self._ids, self._ids_at = {}, 0
+        # auto: ha a levél sora már létezik (pl. más rendszer írta be), csak az üres celláit tölti ki;
+        #       ha nincs ilyen sor, újat ír a lap aljára.  append: mindig új sor.
+        self.mode = cfg.get("mode", "auto")
+        self.complete_cols = [headers.index(h) for h in cfg.get("complete_when_filled", []) if h in headers]
+
+    def _refresh(self, force=False):
+        if self.dedupe_col and (force or time.time() - self._ids_at > 300):
+            vals = self.ws.col_values(self.dedupe_col)
+            self._ids = {v.strip(): i + 1 for i, v in enumerate(vals) if v.strip()}
+            self._ids_at = time.time()
 
     def contains(self, value: str) -> bool:
-        """Szerepel-e már ez a Gmail azonosító a lapon (5 percig gyorsítótárazva)."""
+        """Kész-e már ez a levél a lapon: van sora, és (auto módban) a fő adatai ki vannak töltve."""
         if not self.dedupe_col:
             return False
-        if time.time() - self._ids_at > 300:
-            self._ids = set(v.strip() for v in self.ws.col_values(self.dedupe_col))
-            self._ids_at = time.time()
-        return value in self._ids
+        self._refresh()
+        row = self._ids.get(value)
+        if not row:
+            return False
+        if self.mode == "append" or not self.complete_cols:
+            return True
+        vals = self.ws.row_values(row)
+        return all(i < len(vals) and str(vals[i]).strip() for i in self.complete_cols)
+
+    def _fill_existing(self, row_no: int, row: list):
+        import gspread.utils as u
+        cur = self.ws.row_values(row_no)
+        updates = []
+        for i, v in enumerate(row):
+            if v in ("", None):
+                continue
+            if i < len(cur) and str(cur[i]).strip():
+                continue  # meglévő adatot soha nem ír felül
+            updates.append({"range": u.rowcol_to_a1(row_no, i + 1), "values": [[v]]})
+        if updates:
+            self.ws.batch_update(updates, value_input_option="USER_ENTERED")
+        log.info("Meglévő sor (%d.) kiegészítve, %d cella", row_no, len(updates))
 
     def append(self, row: list):
         safe = []
@@ -49,7 +77,11 @@ class GoogleSheetsSink:
             if isinstance(v, str) and v[:1] in ("=", "@"):
                 v = "'" + v  # képlet-befecskendezés ellen
             safe.append(v)
+        if self.dedupe_col and self.mode == "auto":
+            self._refresh(force=True)
+            existing = self._ids.get(str(row[self.dedupe_col - 1]))
+            if existing:
+                return self._fill_existing(existing, safe)
         # USER_ENTERED: úgy kerül be, mintha kézzel gépelték volna (dátum, szám, jelölőnégyzet)
         self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
-        if self.dedupe_col:
-            self._ids.add(str(row[self.dedupe_col - 1]))
+        self._ids_at = 0  # következő ellenőrzéskor újraolvassa
