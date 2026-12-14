@@ -86,8 +86,9 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
         van_rendeles_szoveg="igen" if data.get("van_rendeles", True) else "NEM",
     )
     megj, biz = str(ctx.get("megjegyzes", "")).strip(), str(ctx.get("bizonytalan", "")).strip()
+    igen = str(ctx.get("igen_idezet", "") or "").strip().strip('"„”')
     ctx["megjegyzes_es_ellenorzes"] = " | ".join(
-        x for x in (megj, f"Ellenőrizni: {biz}" if biz else "") if x)
+        x for x in (f"Igen: „{igen}”" if igen else "", megj, f"Ellenőrizni: {biz}" if biz else "") if x)
     # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
     for name, rule in (cfg["output"].get("rules") or {}).items():
         src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text

@@ -38,7 +38,7 @@ SYSTEM = (
     "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
     "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
     "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
-    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres."
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. Az 'igen_idezet' mezőbe másold ki szó szerint (az átirat szövegével, javítás nélkül) az ügyfél azon mondatát, amellyel a rendelésre vagy átvételre igent mondott; ne az operátor kérdését, hanem az ügyfél válaszát."
 )
 
 
@@ -47,6 +47,9 @@ def build_schema(fields: list) -> dict:
              for f in fields}
     props["bizonytalan"] = {"type": "string",
                             "description": "Bizonytalan vagy ellenőrizendő adatok rövid felsorolása, magyarul"}
+    props["igen_idezet"] = {"type": "string",
+                            "description": "Az ügyfél SZÓ SZERINTI mondata az átiratból, amellyel a rendelésre/átvételre "
+                                           "igent mondott (legfeljebb 15 szó, idézőjel nélkül). Ha nem mondott igent, üres."}
     props["van_rendeles"] = {"type": "boolean",
                              "description": "Igaz, ha a hívásban ténylegesen rendelés történt"}
     return {"type": "object", "properties": props,
