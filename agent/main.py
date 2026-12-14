@@ -183,12 +183,18 @@ def _status_guard(data: dict):
         okok.append("az idézett válasz nem található az átiratban")
     if v and v_dontes != "igen":
         okok.append("a második ellenőrzés szerint: " + (v.get("indoklas") or v_dontes or "nem igen"))
-    if not (str(data.get("iranyitoszam", "")).strip() or str(data.get("cim", "")).strip()):
-        okok.append("nincs szállítási cím")
     if okok:
         data["statusz"] = "Bizonytalan"
         biz = str(data.get("bizonytalan", "") or "").strip()
         data["bizonytalan"] = "; ".join(x for x in ["RENDELÉS NEM BIZTOS: " + ", ".join(okok), biz] if x)
+        return
+    # a rendelés biztos, de szállítási cím nélkül nem adható fel -> egyeztetni
+    cim = str(data.get("cim", "") or "").strip()
+    if not str(data.get("iranyitoszam", "")).strip() or not cim or not re.search(r"\d", cim):
+        data["statusz"] = "Egyeztetni"
+        megj = str(data.get("megjegyzes", "") or "").strip()
+        if "cím" not in megj.lower():
+            data["megjegyzes"] = "; ".join(x for x in [megj, "a rendelés megvan, a szállítási címet egyeztetni kell"] if x)
 
 
 def _dedupe_notes(parts: list) -> str:
