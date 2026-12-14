@@ -50,7 +50,7 @@ transcription:
   language: hu
   # large-v3-turbo: valódi Jaguár hívással tesztelve a legjobb (6 perces hívás kb. 2 perc 4 magos CPU-n).
   # A large-v3 ugyanott 5x lassabb volt és rosszabbul ismerte fel a nevet.
-  local_model: large-v3-turbo
+  local_model: large-v3       # 12-14: Barna döntése, videókártyán ~45 mp/hívás; gyorsabb alternatíva: large-v3-turbo
   device: auto               # auto = NVIDIA kártya, ha van (CUDA), különben CPU; kényszerítés: cuda / cpu
   compute_type: auto         # auto = cuda: float16, cpu: int8
   timestamps: true          # [p:mm] időjelölés az átiratban (a megjegyzésben a válasz ideje)
