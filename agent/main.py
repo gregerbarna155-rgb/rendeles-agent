@@ -236,8 +236,10 @@ def apply_validation(cfg, data: dict, email_text: str) -> bool:
             data["bizonytalan"] = _dedupe_notes([biz] + notes)
     if not data.get("van_rendeles", True):
         return False
+    # Sárga sor csak akkor, ha a RENDELÉS maga kétes (Bizonytalan). Az Egyeztetni státusznak saját színe van
+    # az A oszlopban, az adat-ellenőrzési megjegyzések (név, utca) pedig a Megjegyzés oszlopban állnak.
     status = str(data.get("statusz", "") or "").strip().lower()
-    return bool(str(data.get("bizonytalan", "") or "").strip()) or status in ("egyeztetni", "bizonytalan")
+    return status == "bizonytalan"
 
 
 class _Default(dict):
