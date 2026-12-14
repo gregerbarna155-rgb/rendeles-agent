@@ -25,7 +25,20 @@ SYSTEM = (
     "mezőbe, mit kell ellenőrizni. A beszédfelismerés a keresztneveket is "
     "elhallhatja: valódi magyar utónevet adj meg (pl. 'Kirenc' -> Ferenc). A telefonszámot "
     "innen vedd. Ha a hívás végén a kiszállítás vagy a rendelés még egyeztetésre szorul (pl. "
-    "kolléga visszahívja), a státusz 'Egyeztetni', és a megjegyzésbe írd az okát."
+    "kolléga visszahívja), a státusz 'Egyeztetni', és a megjegyzésbe írd az okát. "
+    "STÁTUSZ SZABÁLY (külön kérdés az adatoktól!): 'Kérte' CSAK akkor, ha az ügyfél egyértelműen igent "
+    "mondott a rendelésre ÉS az átvételre, és utána semmi nem mond ennek ellent. Ha igent mondott, de "
+    "ellentmondó dolog hangzik el (pl. 'nem tudok menni', nem lesz otthon, meggondolja, másnak kell "
+    "megkérdeznie), a státusz 'Egyeztetni', a megjegyzésbe az ok. Ha a felvételből nem dönthető el, "
+    "rendelt-e, 'Bizonytalan'. Ha nemet mondott, 'Elutasítja' és van_rendeles hamis. Az, hogy egy név "
+    "vagy cím rosszul érthető, NEM teszi kétessé a rendelést: az csak adat-ellenőrzés. "
+    "RÖVIDSÉG: a 'megjegyzes' legfeljebb egy rövid mondat, csak ha valami eltér a szokásostól (különleges "
+    "kérés, időpont, visszahívás, átvételi gond); a szokásos szöveget (díjmentes szállítás, 1-2 munkanap, "
+    "ma feladva, elutasított kiegészítő ajánlat) NE írd bele, ilyenkor maradjon üres. A 'bizonytalan' "
+    "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
+    "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
+    "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres."
 )
 
 

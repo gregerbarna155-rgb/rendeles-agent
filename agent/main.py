@@ -87,7 +87,7 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     )
     megj, biz = str(ctx.get("megjegyzes", "")).strip(), str(ctx.get("bizonytalan", "")).strip()
     ctx["megjegyzes_es_ellenorzes"] = " | ".join(
-        x for x in (megj, f"ELLENŐRIZNI: {biz}" if biz else "") if x)
+        x for x in (megj, f"Ellenőrizni: {biz}" if biz else "") if x)
     # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
     for name, rule in (cfg["output"].get("rules") or {}).items():
         src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text
@@ -117,7 +117,10 @@ def apply_validation(cfg, data: dict, email_text: str) -> bool:
         if notes:
             biz = str(data.get("bizonytalan", "") or "").strip()
             data["bizonytalan"] = "; ".join(x for x in [biz] + notes if x)
-    return bool(str(data.get("bizonytalan", "") or "").strip()) and data.get("van_rendeles", True)
+    if not data.get("van_rendeles", True):
+        return False
+    status = str(data.get("statusz", "") or "").strip().lower()
+    return bool(str(data.get("bizonytalan", "") or "").strip()) or status in ("egyeztetni", "bizonytalan")
 
 
 class _Default(dict):

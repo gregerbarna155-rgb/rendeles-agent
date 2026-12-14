@@ -76,7 +76,7 @@ extraction:
   # A kinyerendő mezők (a "key" nevekre az output.columns {kulcs} sablonjai hivatkoznak).
   # A leírások a Jaguár lap meglévő sorainak formátumát követik.
   fields:
-    - {key: statusz,      label: "Státusz",      description: "A hívás kimenetele, pontosan egy ezek közül: Kérte, Elutasítja, Bizonytalan, Egyeztetni, Időzített rendelés. Kérte = rendelést adott le."}
+    - {key: statusz,      label: "Státusz",      description: "A hívás kimenetele, pontosan egy ezek közül: Kérte, Elutasítja, Bizonytalan, Egyeztetni, Időzített rendelés. Kérte = egyértelműen rendelt és átveszi; ha az átvétel vagy a rendelés kétes: Egyeztetni."}
     - {key: vevo_nev,     label: "Ügyfél neve",  description: "Az ügyfél teljes neve, helyes magyar írásmóddal (vezetéknév elöl)"}
     - {key: iranyitoszam, label: "Irányítószám", description: "Szállítási cím 4 jegyű irányítószáma"}
     - {key: telepules,    label: "Település",    description: "Szállítási cím települése (Budapestnél csak: Budapest)"}
