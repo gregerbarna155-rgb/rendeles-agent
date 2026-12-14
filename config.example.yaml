@@ -169,5 +169,10 @@ validation:
 
 runtime:
   state_db: data/state.sqlite
+  # Utólagos ellenőrzéshez minden feldolgozott hívásról egy szövegfájl (tárgy, levél, átirat, kinyert adatok)
+  save_review_files: true
+  review_dir: data/ellenorzes
+  # Ennyi nap után törli a megőrzött ellenőrző fájlokat és (keep_audio_files: true esetén) a hangfájlokat
+  keep_days: 7
   log_dir: logs
   max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet

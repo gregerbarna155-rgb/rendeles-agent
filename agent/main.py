@@ -220,6 +220,46 @@ def build_query(g: dict) -> str:
     return q
 
 
+def save_review_file(cfg, pe, transcript: str, data: dict):
+    """Utólagos ellenőrzéshez: tárgy + levélszöveg + átirat + kinyert adatok egy szövegfájlban (N napig)."""
+    rt = cfg.get("runtime") or {}
+    if not rt.get("save_review_files", True):
+        return
+    try:
+        import json
+        d = Path(rt.get("review_dir", "data/ellenorzes"))
+        if not d.is_absolute():
+            d = ROOT / d
+        d.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^\w.-]", "_", pe.message_id)[:60]
+        f = d / f"{datetime.now():%Y%m%d_%H%M%S}_{safe}.txt"
+        f.write_text(f"TÁRGY: {pe.subject}\n\n=== LEVÉL ===\n{pe.text[:4000]}\n\n=== ÁTIRAT ===\n{transcript}"
+                     f"\n\n=== KINYERT ADATOK ===\n{json.dumps(data, ensure_ascii=False, indent=1)}\n",
+                     encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Ellenőrző fájl mentése sikertelen: %s", e)
+
+
+def cleanup_old_files(cfg):
+    """A megőrzött hangfájlok és ellenőrző fájlok törlése runtime.keep_days nap után."""
+    rt = cfg.get("runtime") or {}
+    days = float(rt.get("keep_days", 7))
+    limit = time.time() - days * 86400
+    dirs = [rt.get("review_dir", "data/ellenorzes"), (cfg.get("audio") or {}).get("download_dir", "data/audio")]
+    for dd in dirs:
+        d = Path(dd)
+        if not d.is_absolute():
+            d = ROOT / d
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            try:
+                if f.is_file() and f.stat().st_mtime < limit:
+                    f.unlink()
+            except OSError:
+                pass
+
+
 class Pipeline:
     def __init__(self, cfg, gmail, transcriber, extractor, sink, state):
         self.cfg, self.gmail, self.tr, self.ex, self.sink, self.state = (
@@ -248,6 +288,7 @@ class Pipeline:
             flag = apply_validation(self.cfg, data, pe.text)
             self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
+            save_review_file(self.cfg, pe, transcript, data)
         finally:
             if not acfg.get("keep_audio_files", False):
                 Path(path).unlink(missing_ok=True)
@@ -256,6 +297,7 @@ class Pipeline:
         g = self.cfg["gmail"]
         max_att = self.cfg["runtime"].get("max_attempts", 3)
         subj_rx = re.compile(g["subject_regex"], re.I) if g.get("subject_regex") else None
+        cleanup_old_files(self.cfg)
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
         if new:
