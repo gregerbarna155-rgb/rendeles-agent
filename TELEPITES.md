@@ -141,3 +141,10 @@ rendeles-agent\
   start_agent.bat      indítás (Feladatütemezőnek)
   teszt.bat            teszt mód
 ```
+
+## NVIDIA videókártya (GPU) használata
+
+A `config.yaml`-ban `transcription.device: auto` mellett a program magától a videókártyát használja, ha talál
+NVIDIA kártyát és a CUDA könyvtárakat. Ezeket (cuBLAS és cuDNN, CUDA 12) a `C:\RendelesAgent\cuda` mappába kell
+tenni (a `*.dll` fájlokat). Ha hiányoznak, a program magától CPU-n fut tovább; a naplóban az
+"Átirat kész (cuda)" vagy "(cpu)" sor mutatja, melyiken fut.

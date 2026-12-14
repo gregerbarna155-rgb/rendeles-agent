@@ -11,15 +11,60 @@ class Transcriber:
         self.cfg = cfg
         self.provider = cfg.get("provider", "local")
         self._model = None
+        self._device = None
+
+    @staticmethod
+    def _add_cuda_dll_dirs():
+        """Windows: a CUDA könyvtárak (cuBLAS, cuDNN) a program mappájában vagy a 'cuda' almappában lehetnek."""
+        import sys
+        base = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+        for d in (base, os.path.join(base, "cuda"), os.path.join(os.path.dirname(base), "cuda")):
+            if os.path.isdir(d):
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+                if hasattr(os, "add_dll_directory"):
+                    try:
+                        os.add_dll_directory(d)
+                    except OSError:
+                        pass
+
+    def _resolve_device(self):
+        device = str(self.cfg.get("device", "auto")).lower()
+        ctype = str(self.cfg.get("compute_type", "auto")).lower()
+        if device in ("auto", "cuda"):
+            self._add_cuda_dll_dirs()
+            try:
+                import ctranslate2
+                n = ctranslate2.get_cuda_device_count()
+            except Exception as e:  # noqa: BLE001
+                log.warning("CUDA ellenőrzés hiba: %s", e)
+                n = 0
+            if n > 0:
+                device = "cuda"
+            else:
+                if device == "cuda":
+                    log.warning("Nincs használható NVIDIA kártya / CUDA - CPU-n fut tovább.")
+                device = "cpu"
+        if ctype == "auto":
+            ctype = "float16" if device == "cuda" else "int8"
+        return device, ctype
+
+    def _load(self, device, ctype):
+        from faster_whisper import WhisperModel
+        log.info("Whisper modell betöltése: %s (%s/%s) - első alkalommal letölti, ez eltarthat egy ideig",
+                 self.cfg.get("local_model"), device, ctype)
+        self._model = WhisperModel(self.cfg.get("local_model", "large-v3-turbo"), device=device, compute_type=ctype)
+        self._device = device
 
     def _local_model(self):
         if self._model is None:
-            from faster_whisper import WhisperModel
-            log.info("Whisper modell betöltése: %s (%s/%s) - első alkalommal letölti, ez eltarthat egy ideig",
-                     self.cfg.get("local_model"), self.cfg.get("device"), self.cfg.get("compute_type"))
-            self._model = WhisperModel(self.cfg.get("local_model", "large-v3"),
-                                       device=self.cfg.get("device", "cpu"),
-                                       compute_type=self.cfg.get("compute_type", "int8"))
+            device, ctype = self._resolve_device()
+            try:
+                self._load(device, ctype)
+            except Exception as e:  # noqa: BLE001
+                if device != "cuda":
+                    raise
+                log.warning("GPU-s betöltés sikertelen (%s) - CPU-ra váltok.", e)
+                self._load("cpu", "int8")
         return self._model
 
     # A beszédfelismerőnek adott "előzmény" szöveg: a gyakori szavakat (terméknevek, címrészek)
@@ -43,9 +88,20 @@ class Transcriber:
                 res = client.audio.transcriptions.create(
                     model=self.cfg.get("openai_model", "whisper-1"), file=f, language=lang)
             return res.text.strip()
+        try:
+            text, info = self._run_local(path, lang, hint)
+        except Exception as e:  # noqa: BLE001
+            # Hiányzó cuBLAS/cuDNN DLL csak az első átíráskor derül ki -> CPU-ra váltás, újrapróbálás
+            if self._device != "cuda":
+                raise
+            log.warning("GPU-s átírás hiba (%s) - CPU-ra váltok.", e)
+            self._load("cpu", "int8")
+            text, info = self._run_local(path, lang, hint)
+        log.info("Átirat kész (%s): %.0f mp hang, %d karakter", self._device, info.duration, len(text))
+        return text
+
+    def _run_local(self, path, lang, hint):
         segments, info = self._local_model().transcribe(
             str(path), language=lang, vad_filter=True, beam_size=5,
             initial_prompt=self._prompt(hint) or None)
-        text = "\n".join(s.text.strip() for s in segments)
-        log.info("Átirat kész: %.0f mp hang, %d karakter", info.duration, len(text))
-        return text
+        return "\n".join(s.text.strip() for s in segments), info

@@ -51,8 +51,8 @@ transcription:
   # large-v3-turbo: valódi Jaguár hívással tesztelve a legjobb (6 perces hívás kb. 2 perc 4 magos CPU-n).
   # A large-v3 ugyanott 5x lassabb volt és rosszabbul ismerte fel a nevet.
   local_model: large-v3-turbo
-  device: cpu                # NVIDIA kártya esetén: cuda
-  compute_type: int8         # cpu: int8, cuda: float16
+  device: auto               # auto = NVIDIA kártya, ha van (CUDA), különben CPU; kényszerítés: cuda / cpu
+  compute_type: auto         # auto = cuda: float16, cpu: int8
   openai_model: whisper-1    # csak provider: openai esetén
   # Előzetes szöveg a beszédfelismerőnek (terméknevek, gyakori szavak) – kevesebb elhallás.
   # Üresen hagyva a beépített alapértéket használja; a levél tárgyából a terméknevet mindig hozzáteszi.
