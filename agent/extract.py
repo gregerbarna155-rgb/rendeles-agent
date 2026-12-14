@@ -38,7 +38,7 @@ SYSTEM = (
     "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
     "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
     "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
-    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'operator_kerdes' mezőbe másold ki szó szerint az operátor/robot záró kérdését (amire az ügyfél dönt), a 'valasz_idopont' mezőbe a válasz [p:mm] idejét, az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'operator_kerdes' mezőbe másold ki szó szerint az operátor/robot RENDELÉSI kérdését (pl. 'amennyiben küldhetem önnek a csomagot, erősítse meg igennel'; nem a bővítési ajánlatot), a 'valasz_idopont' mezőbe a válasz [p:mm] idejét, az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. A bővítési ajánlat (több darab) elutasítása NEM vonja vissza az alaprendelést: ilyenkor az alaprendelés termékét és árát írd be. Hiányzó/hiányos cím vagy házszám mellett, ha a rendelés megvan: 'Egyeztetni' (a megjegyzésbe: cím egyeztetése). Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
 )
 
 
@@ -55,23 +55,29 @@ def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
 # Második, független ellenőrzés: CSAK az átiratot kapja (a levél/tárgy "sikeres értékesítés" szövege nem befolyásolja)
 VERIFY_SYSTEM = (
     "Egy magyar telefonos értékesítési hívás gépi átiratát kapod ([p:mm] időjelölésekkel). Egyetlen kérdésre "
-    "válaszolj: a hívás végén az ügyfél EGYÉRTELMŰEN beleegyezett-e, hogy megrendeli és átveszi a terméket? "
-    "Légy szigorú: 'igen' csak akkor, ha az ügyfél saját szavaival kifejezetten igent mondott a rendelésre/"
-    "küldésre, és utána nem vonta vissza, nem mondott ellent (pl. 'nem tudok menni', 'majd meglátjuk', "
-    "'gondolkodom'). Udvariassági 'jó', 'igen' a beszélgetés közben (pl. 'hall engem? - igen') NEM számít. "
-    "Ha elutasította: 'nem'. Ha nem dönthető el biztosan: 'nem egyértelmű'. Az idézeteket szó szerint, "
-    "javítás nélkül másold ki az átiratból."
+    "válaszolj: MEGRENDELTE-E az ügyfél a terméket? A hívások szerkezete általában: (1) ajánlat, majd RENDELÉSI "
+    "KÉRDÉS (pl. 'amennyiben küldhetem önnek a csomagot, erősítse meg egy határozott igennel'); (2) név és cím "
+    "bekérése; (3) BŐVÍTÉSI ajánlat (több darab, drágább csomag); (4) ÁTVÉTELI kérdés ('számíthatunk rá, hogy át "
+    "tudja venni?'). Szabályok: 'igen', ha az ügyfél a rendelési kérdésre igent mondott, és később nem vonta "
+    "vissza a rendelést. A bővítési ajánlat elutasítása ('csak az elsőt kérem', 'nem kérem a többit') NEM "
+    "vonja vissza az alaprendelést. Az átvételi kérdésre adott igen MEGERŐSÍTI a rendelést. Hiányzó vagy "
+    "rosszul érthető cím, név, ár ADAT-hiba, nem a rendelés kérdése: emiatt NE mondj 'nem egyértelmű'-t. "
+    "'nem', ha a rendelési kérdésre nemet mondott (és utána sem mondott igent), vagy kifejezetten "
+    "visszamondta a rendelést. 'nem egyértelmű' csak akkor, ha valóban nem dönthető el, hogy kéri-e (pl. "
+    "kitérő válasz, 'majd meglátom', 'nem tudok menni', 'meg kell kérdeznem'). Udvariassági 'igen' (pl. 'hall "
+    "engem? - igen') nem számít. Az idézeteket szó szerint, javítás nélkül másold ki."
 )
 VERIFY_SCHEMA = {
     "type": "object",
     "properties": {
-        "operator_kerdes": {"type": "string", "description": "Az operátor/robot szó szerinti záró kérdése"},
-        "ugyfel_valasza": {"type": "string", "description": "Az ügyfél szó szerinti döntő válasza"},
+        "operator_kerdes": {"type": "string", "description": "Az operátor/robot szó szerinti RENDELÉSI kérdése (amire az ügyfél dönt)"},
+        "ugyfel_valasza": {"type": "string", "description": "Az ügyfél szó szerinti válasza a rendelési kérdésre"},
+        "atveteli_valasz": {"type": "string", "description": "Az ügyfél szó szerinti válasza az átvételi kérdésre, ha volt"},
         "valasz_idopont": {"type": "string", "description": "A válasz [p:mm] időpontja"},
         "dontes": {"type": "string", "enum": ["igen", "nem", "nem egyértelmű"]},
         "indoklas": {"type": "string", "description": "Egy rövid mondat, ha nem 'igen'"},
     },
-    "required": ["operator_kerdes", "ugyfel_valasza", "valasz_idopont", "dontes", "indoklas"],
+    "required": ["operator_kerdes", "ugyfel_valasza", "atveteli_valasz", "valasz_idopont", "dontes", "indoklas"],
     "additionalProperties": False,
 }
 
