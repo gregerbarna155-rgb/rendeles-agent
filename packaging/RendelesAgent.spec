@@ -2,7 +2,7 @@
 # Eredmény: dist\RendelesAgent\RendelesAgent.exe (egy mappa, minden függőséggel; Python nem kell).
 from PyInstaller.utils.hooks import collect_all
 
-datas, binaries, hiddenimports = [("../VERSION", ".")], [], []
+datas, binaries, hiddenimports = [("../VERSION", "."), ("../agent/data", "agent/data")], [], []
 for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "av",
             "googleapiclient", "gspread", "anthropic"):
     d, b, h = collect_all(pkg)

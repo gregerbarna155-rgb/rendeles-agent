@@ -1,0 +1,149 @@
+"""A kinyert adatok utólagos ellenőrzése hivatalos listákkal.
+
+- Település: a Magyar Posta irányítószám-listája alapján (agent/data/iranyitoszamok.json).
+- Keresztnév: az MTA utónévjegyzéke alapján (agent/data/utonevek.txt).
+- Hiányzó házszám, eltérés a levélben szereplő névtől.
+A javításokat elvégzi, és amit nem tud biztosan, azt visszaadja ellenőrizendő megjegyzésként.
+"""
+import difflib
+import json
+import logging
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+_ZIP = None
+_NAMES = None
+
+# A leggyakoribb magyar utónevek (a vásárlók zöme idősebb): elhallásnál ezeket részesítjük előnyben,
+# mert a teljes jegyzékben sok ritka, rövid név van, ami "közelebb" eshet (pl. Kirenc -> Kien helyett Ferenc).
+COMMON = """László István József János Zoltán Sándor Ferenc Gábor Attila Péter Tamás Zsolt Tibor András
+Csaba Imre Lajos György Balázs Gyula Mihály Károly Róbert Béla Dávid Dániel Ádám Krisztián Miklós Norbert
+Bence Máté Pál Szabolcs Roland Gergely Antal Ákos Márton Levente Géza Árpád Jenő Ernő Dezső Kálmán Endre
+Mária Erzsébet Katalin Ilona Éva Anna Zsuzsanna Margit Judit Ágnes Andrea Ildikó Erika Krisztina Irén
+Eszter Edit Gabriella Márta Magdolna Julianna Mónika Anita Szilvia Piroska Rozália Terézia Valéria Etelka
+Klára Gizella Ibolya Marianna Tímea Viktória Beáta Rita Nikolett Melinda Edina Csilla Zsófia Hajnalka
+Erzsébet Jolán Aranka Teréz Borbála Emese Enikő Orsolya Dóra Réka Petra Kitti Henrietta Brigitta""".split()
+
+
+def _data_dir() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    for p in (base / "agent" / "data", Path(__file__).resolve().parent / "data"):
+        if p.exists():
+            return p
+    return Path(__file__).resolve().parent / "data"
+
+
+def _load():
+    global _ZIP, _NAMES
+    if _ZIP is None:
+        try:
+            _ZIP = json.loads((_data_dir() / "iranyitoszamok.json").read_text(encoding="utf-8"))
+        except Exception as e:  # a lista hiánya ne állítsa meg a feldolgozást
+            log.warning("Irányítószám-lista nem tölthető be: %s", e)
+            _ZIP = {}
+        try:
+            words = (_data_dir() / "utonevek.txt").read_text(encoding="utf-8").split()
+            _NAMES = {w.strip(): w.strip() for w in words if w.strip()}
+        except Exception as e:
+            log.warning("Utónévlista nem tölthető be: %s", e)
+            _NAMES = {}
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").lower()
+    return "".join(c for c in s if c.isalnum())
+
+
+def _fix_town(data: dict, notes: list):
+    zip_ = re.sub(r"\D", "", str(data.get("iranyitoszam", "")))
+    town = str(data.get("telepules", "")).strip()
+    if not zip_:
+        notes.append("hiányzik az irányítószám")
+        return
+    if len(zip_) != 4 or zip_ not in _ZIP:
+        notes.append(f"ismeretlen irányítószám ({zip_})")
+        return
+    data["iranyitoszam"] = zip_
+    towns = _ZIP[zip_]
+    if any(_norm(t) == _norm(town) for t in towns):
+        return
+    if len(towns) == 1:
+        new = towns[0]
+    else:
+        m = difflib.get_close_matches(town, towns, n=1, cutoff=0.0)
+        new = m[0] if m else towns[0]
+        notes.append(f"az irányítószámhoz több település tartozik ({', '.join(towns[:5])})")
+    if town:
+        log.info("Település javítva az irányítószám alapján: %s -> %s", town, new)
+    data["telepules"] = new
+
+
+def _fix_given_names(data: dict, notes: list):
+    name = str(data.get("vevo_nev", "")).strip()
+    if not name or not _NAMES:
+        return
+    parts = name.split()
+    if len(parts) < 2:
+        notes.append("nincs teljes név")
+        return
+    # Magyar névsorrend: vezetéknév elöl, utána keresztnév(ek). Asszonynév: "Kovács Istvánné".
+    changed = False
+    known = 0
+    for i in range(1, len(parts)):
+        w = parts[i]
+        suffix = ""
+        base = w
+        if w.lower().endswith("né") and len(w) > 4:
+            base, suffix = w[:-2], w[-2:]
+        if base in _NAMES:
+            known += 1
+            continue
+        cands = (difflib.get_close_matches(base, COMMON, n=1, cutoff=0.6)
+                 or difflib.get_close_matches(base, list(_NAMES), n=1, cutoff=0.85))
+        if cands:
+            parts[i] = cands[0] + suffix
+            changed = True
+            known += 1
+            notes.append(f"keresztnév javítva: {w} -> {parts[i]}")
+        else:
+            sugg = difflib.get_close_matches(base, COMMON + list(_NAMES), n=3, cutoff=0.5)
+            if sugg:
+                notes.append(f"furcsa keresztnév: {w} (talán {'/'.join(sugg)})")
+    if changed:
+        data["vevo_nev"] = " ".join(parts)
+    if known == 0 and not any(n.startswith("furcsa keresztnév") for n in notes):
+        notes.append("a keresztnév nem szerepel az utónévjegyzékben")
+
+
+def _compare_email_name(data: dict, email_text: str, notes: list):
+    m = re.search(r"N[eé]v\s*:\s*(.+)", email_text or "", re.I)
+    if not m:
+        return
+    em = m.group(1).strip()
+    nm = str(data.get("vevo_nev", ""))
+    if not em or not nm or len(em) > 60:
+        return
+    ratio = difflib.SequenceMatcher(None, _norm(em), _norm(nm)).ratio()
+    if ratio < 0.6:
+        notes.append(f"a levélben más név állt ({em}), a felvétel szerintit írtam be")
+
+
+def validate(data: dict, email_text: str = "") -> list:
+    """Helyben javítja a data-t; visszaadja az ellenőrizendő tételek listáját."""
+    _load()
+    notes = []
+    if not data.get("van_rendeles", True):
+        return notes
+    _fix_town(data, notes)
+    _fix_given_names(data, notes)
+    _compare_email_name(data, email_text, notes)
+    cim = str(data.get("cim", "")).strip()
+    if not cim:
+        notes.append("hiányzik a cím")
+    elif not re.search(r"\d", cim):
+        notes.append("hiányzik a házszám")
+    return notes

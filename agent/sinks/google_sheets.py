@@ -33,6 +33,9 @@ class GoogleSheetsSink:
         if dc and dc in headers:
             self.dedupe_col = headers.index(dc) + 1
         self._ids, self._ids_at = {}, 0
+        # Bizonytalan (ellenőrizendő) sorok háttérszíne; highlight_uncertain: false kikapcsolja
+        self.highlight_color = ({"red": 1.0, "green": 0.95, "blue": 0.6}
+                                if cfg.get("highlight_uncertain", True) else None)
         # auto: ha a levél sora már létezik (pl. más rendszer írta be), csak az üres celláit tölti ki;
         #       ha nincs ilyen sor, újat ír a lap aljára.  append: mindig új sor.
         self.mode = cfg.get("mode", "auto")
@@ -71,7 +74,7 @@ class GoogleSheetsSink:
             self.ws.batch_update(updates, value_input_option="USER_ENTERED")
         log.info("Meglévő sor (%d.) kiegészítve, %d cella", row_no, len(updates))
 
-    def append(self, row: list):
+    def append(self, row: list, highlight: bool = False):
         safe = []
         for v in row:
             if isinstance(v, str) and v[:1] in ("=", "@"):
@@ -83,5 +86,11 @@ class GoogleSheetsSink:
             if existing:
                 return self._fill_existing(existing, safe)
         # USER_ENTERED: úgy kerül be, mintha kézzel gépelték volna (dátum, szám, jelölőnégyzet)
-        self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
+        resp = self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
         self._ids_at = 0  # következő ellenőrzéskor újraolvassa
+        if highlight and self.highlight_color:
+            try:
+                rng = resp["updates"]["updatedRange"].split("!")[-1]
+                self.ws.format(rng, {"backgroundColor": self.highlight_color})
+            except Exception as e:  # a színezés hibája ne akassza meg a rögzítést
+                log.warning("Sor színezése nem sikerült: %s", e)

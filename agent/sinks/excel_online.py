@@ -26,7 +26,7 @@ class ExcelOnlineSink:
             raise RuntimeError(f"Microsoft bejelentkezés sikertelen: {res.get('error_description')}")
         return res["access_token"]
 
-    def append(self, row: list):
+    def append(self, row: list, **_):
         r = requests.post(self.url, headers={"Authorization": f"Bearer {self._token()}"},
                           json={"values": [[str(v) for v in row]]}, timeout=60)
         r.raise_for_status()

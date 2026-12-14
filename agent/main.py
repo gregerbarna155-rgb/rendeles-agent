@@ -109,6 +109,17 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     return ctx
 
 
+def apply_validation(cfg, data: dict, email_text: str) -> bool:
+    """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
+    if (cfg.get("validation") or {}).get("enabled", True):
+        from .validate import validate
+        notes = validate(data, email_text)
+        if notes:
+            biz = str(data.get("bizonytalan", "") or "").strip()
+            data["bizonytalan"] = "; ".join(x for x in [biz] + notes if x)
+    return bool(str(data.get("bizonytalan", "") or "").strip()) and data.get("van_rendeles", True)
+
+
 class _Default(dict):
     def __missing__(self, key):
         return ""
@@ -189,11 +200,12 @@ class Pipeline:
         else:
             raise RuntimeError(f"Nem találtam hangfájlt a levélben. Linkek: {pe.links[:10]}")
         try:
-            transcript = self.tr.transcribe(path)
+            transcript = self.tr.transcribe(path, hint=pe.subject)
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
             data = self.ex.extract(transcript, pe.text, pe.subject)
-            self.sink.append(build_row(self.cfg, pe, data, link, transcript))
+            flag = apply_validation(self.cfg, data, pe.text)
+            self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
         finally:
             if not acfg.get("keep_audio_files", False):
@@ -263,7 +275,8 @@ def run_test(cfg, real_claude: bool):
     log.info("Kinyert adatok: %s", data)
     out_cfg = dict(cfg["output"]) if os.environ.get("TESZT_ELES_KIMENET") else {"type": "csv", "csv": cfg["output"]["csv"]}
     sink = make_sink(out_cfg, headers_for(cfg))
-    sink.append(build_row(cfg, pe, data, link, transcript))
+    flag = apply_validation(cfg, data, pe.text)
+    sink.append(build_row(cfg, pe, data, link, transcript), highlight=flag)
     log.info("Teszt sor kiírva (%s)", out_cfg["type"])
 
 

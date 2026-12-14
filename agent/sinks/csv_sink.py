@@ -11,6 +11,6 @@ class CsvSink:
             with open(self.path, "w", newline="", encoding="utf-8-sig") as f:  # Excel-barát UTF-8
                 csv.writer(f, delimiter=";").writerow(headers)
 
-    def append(self, row: list):
+    def append(self, row: list, **_):
         with open(self.path, "a", newline="", encoding="utf-8-sig") as f:
             csv.writer(f, delimiter=";").writerow(row)
