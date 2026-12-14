@@ -59,8 +59,12 @@ def parse_gmail_message(msg: dict) -> ParsedEmail:
 
     walk(payload)
     pe.links = extract_links(pe.text, pe.html)
-    if not pe.text and pe.html:
-        pe.text = html_to_text(pe.html)
+    if pe.html:
+        # A VCC levelek sima szöveges része csak "View email in html format" + leiratkozó link;
+        # az adatok (Név, Cím, Telefonszáma, Rekord azonosító) a HTML részben vannak.
+        ht = html_to_text(pe.html)
+        if len(ht) > len(pe.text.strip()) or not re.search(r"Telefonsz|N[eé]v\s*:", pe.text, re.I):
+            pe.text = ht
     return pe
 
 

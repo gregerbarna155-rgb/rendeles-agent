@@ -4,6 +4,14 @@ import time
 log = logging.getLogger(__name__)
 
 
+def _col_letter(n: int) -> str:
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
 class GoogleSheetsSink:
     """Sor hozzáfűzése egy meglévő Google táblázat munkalapjának aljára."""
 
@@ -33,6 +41,10 @@ class GoogleSheetsSink:
         if dc and dc in headers:
             self.dedupe_col = headers.index(dc) + 1
         self._ids, self._ids_at = {}, 0
+        # A következő üres sort ezekből az oszlopokból számolja (a jelölőnégyzetes / képletes oszlopok
+        # "kitöltöttnek" látszanak, ezért a sima hozzáfűzés a lap aljára írna).
+        names = cfg.get("anchor_columns") or ["Dátum", "Ügyfél neve", cfg.get("dedupe_column") or ""]
+        self.anchor_cols = [headers.index(n) + 1 for n in names if n and n in headers] or [1]
         # Bizonytalan (ellenőrizendő) sorok háttérszíne; highlight_uncertain: false kikapcsolja
         self.highlight_color = ({"red": 1.0, "green": 0.95, "blue": 0.6}
                                 if cfg.get("highlight_uncertain", True) else None)
@@ -86,11 +98,16 @@ class GoogleSheetsSink:
             if existing:
                 return self._fill_existing(existing, safe)
         # USER_ENTERED: úgy kerül be, mintha kézzel gépelték volna (dátum, szám, jelölőnégyzet)
-        resp = self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
+        n = max(len(self.ws.col_values(c)) for c in self.anchor_cols) + 1
+        if n <= self.ws.row_count:
+            rng = f"A{n}:{_col_letter(len(safe))}{n}"
+            self.ws.update(range_name=rng, values=[safe], value_input_option="USER_ENTERED")
+        else:
+            resp = self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
+            rng = resp["updates"]["updatedRange"].split("!")[-1]
         self._ids_at = 0  # következő ellenőrzéskor újraolvassa
         if highlight and self.highlight_color:
             try:
-                rng = resp["updates"]["updatedRange"].split("!")[-1]
                 self.ws.format(rng, {"backgroundColor": self.highlight_color})
             except Exception as e:  # a színezés hibája ne akassza meg a rögzítést
                 log.warning("Sor színezése nem sikerült: %s", e)
