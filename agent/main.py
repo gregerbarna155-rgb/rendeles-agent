@@ -197,6 +197,19 @@ def _status_guard(data: dict):
             data["megjegyzes"] = "; ".join(x for x in [megj, "a rendelés megvan, a szállítási címet egyeztetni kell"] if x)
 
 
+def _price_guard(data: dict, email_text: str):
+    """Ha a felvétel szerinti ár eltér a VCC levél 'Értékesítési ár'-ától, a rendelést egyeztetni kell."""
+    if not data.get("van_rendeles", True) or str(data.get("statusz", "")).lower() != "kérte":
+        return
+    m = re.search(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si\s+[aá]r\s*:\s*([\d .]+)", email_text or "", re.I)
+    lev = re.sub(r"\D", "", m.group(1)) if m else ""
+    fel = re.sub(r"\D", "", str(data.get("ar", "")).split(",")[0])
+    if lev and fel and lev != fel:
+        data["statusz"] = "Egyeztetni"
+        megj = str(data.get("megjegyzes", "") or "").strip()
+        data["megjegyzes"] = "; ".join(x for x in [megj, "ár eltér: levélben %s Ft, felvételen %s Ft" % (f"{int(lev):,}".replace(",", " "), f"{int(fel):,}".replace(",", " "))] if x)
+
+
 def _dedupe_notes(parts: list) -> str:
     seen, out = set(), []
     for p in parts:
@@ -214,6 +227,7 @@ def _dedupe_notes(parts: list) -> str:
 def apply_validation(cfg, data: dict, email_text: str) -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
     _status_guard(data)
+    _price_guard(data, email_text)
     if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
         from .validate import validate
         notes = validate(data, email_text)
