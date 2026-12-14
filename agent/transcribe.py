@@ -104,4 +104,8 @@ class Transcriber:
         segments, info = self._local_model().transcribe(
             str(path), language=lang, vad_filter=True, beam_size=5,
             initial_prompt=self._prompt(hint) or None)
-        return "\n".join(s.text.strip() for s in segments), info
+        if self.cfg.get("timestamps", True):
+            lines = [f"[{int(s.start // 60)}:{int(s.start % 60):02d}] {s.text.strip()}" for s in segments]
+        else:
+            lines = [s.text.strip() for s in segments]
+        return "\n".join(lines), info

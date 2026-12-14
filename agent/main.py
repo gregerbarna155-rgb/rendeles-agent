@@ -87,9 +87,14 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     )
     megj, biz = str(ctx.get("megjegyzes", "")).strip(), str(ctx.get("bizonytalan", "")).strip()
     valasz = str(ctx.get("ugyfel_valasza", "") or "").strip().strip('"„”')
+    kerdes = str(ctx.get("operator_kerdes", "") or "").strip().strip('"„”')
+    ido = str(ctx.get("valasz_idopont", "") or "").strip().strip("[]")
     cimke = "Igen" if str(ctx.get("valasz_jelentese", "")).lower() == "igen" else "Válasz"
+    bizonyitek = ""
+    if valasz:
+        bizonyitek = f"{cimke}{f' [{ido}]' if ido else ''}: " + (f"K: „{kerdes}” – " if kerdes else "") + f"V: „{valasz}”"
     ctx["megjegyzes_es_ellenorzes"] = " | ".join(
-        x for x in (f"{cimke}: „{valasz}”" if valasz else "", megj, f"Ellenőrizni: {biz}" if biz else "") if x)
+        x for x in (bizonyitek, megj, f"Ellenőrizni: {biz}" if biz else "") if x)
     # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
     for name, rule in (cfg["output"].get("rules") or {}).items():
         src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text
@@ -111,25 +116,79 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     return ctx
 
 
+def run_second_check(cfg, ex, transcript: str, data: dict):
+    """Második, független MI-ellenőrzés csak az átiratból: kérte-e az ügyfél a terméket."""
+    if not (cfg.get("extraction") or {}).get("second_check", True) or not hasattr(ex, "verify"):
+        return
+    try:
+        data["_ellenorzes"] = ex.verify(transcript)
+        log.info("Második ellenőrzés: %s", data["_ellenorzes"].get("dontes"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Második ellenőrzés sikertelen: %s", e)
+        data["_ellenorzes"] = {"dontes": "hiba", "indoklas": "a második ellenőrzés nem futott le"}
+
+
+def _norm_txt(t: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (t or "").lower())).strip()
+
+
+def quote_in_transcript(quote: str, transcript: str) -> bool:
+    """Tényleg elhangzott-e az idézet (ne kitalált szöveg legyen)."""
+    import difflib
+    q, t = _norm_txt(quote), _norm_txt(transcript)
+    if not q or not t:
+        return False
+    if q in t:
+        return True
+    n = len(q)
+    best = 0.0
+    step = max(1, n // 4)
+    for i in range(0, max(1, len(t) - n + 1), step):
+        best = max(best, difflib.SequenceMatcher(None, q, t[i:i + n]).ratio())
+        if best >= 0.85:
+            return True
+    return False
+
+
 def _status_guard(data: dict):
-    """A státusz nem mondhat ellent az ügyfél kimásolt válaszának."""
+    """'Kérte' csak bizonyított igen esetén: van operátor-kérdés + ügyfél-válasz, az idézet tényleg elhangzott,
+    és a független második ellenőrzés is igent mondott. Minden más: Elutasítja / Bizonytalan (sárga)."""
     if "valasz_jelentese" not in data:  # pl. csak-levél (email_only) mód
         return
     st = str(data.get("statusz", "") or "").strip()
     jel = str(data.get("valasz_jelentese", "") or "").strip().lower()
-    val = str(data.get("ugyfel_valasza", "") or "").strip().lower()
-    refuse = re.search(r"\bnem\s+(kérem|kell|kérek|szeretném|szeretnék|köszönöm|érdekel|rendelek)\b", val)
-    if jel == "nem" or refuse or (jel != "igen" and re.match(r"^\W*nem\b", val)):
-        if st.lower() in ("kérte", "egyeztetni", ""):
+    val = str(data.get("ugyfel_valasza", "") or "").strip()
+    kerdes = str(data.get("operator_kerdes", "") or "").strip()
+    transcript = data.get("_atirat", "")
+    v = data.get("_ellenorzes") or {}
+    v_dontes = str(v.get("dontes", "") or "").lower()
+    refuse = re.search(r"\bnem\s+(kérem|kell|kérek|szeretném|szeretnék|köszönöm|érdekel|rendelek)\b", val.lower())
+    if jel == "nem" or refuse or (jel != "igen" and re.match(r"^\W*nem\b", val.lower())) or (
+            v_dontes == "nem" and jel != "igen"):
+        if st.lower() in ("kérte", "egyeztetni", "bizonytalan", ""):
             data["statusz"] = "Elutasítja"
         data["van_rendeles"] = False
         data["bizonytalan"] = ""
-    elif jel != "igen" and st.lower() == "kérte":
+        return
+    if st.lower() != "kérte":
+        return
+    okok = []
+    if jel != "igen":
+        okok.append("az ügyfél válasza nem egyértelmű igen")
+    if not kerdes:
+        okok.append("nincs meg az operátor záró kérdése")
+    if not val:
+        okok.append("nincs meg az ügyfél igen-válasza")
+    elif transcript and not quote_in_transcript(val, transcript):
+        okok.append("az idézett válasz nem található az átiratban")
+    if v and v_dontes != "igen":
+        okok.append("a második ellenőrzés szerint: " + (v.get("indoklas") or v_dontes or "nem igen"))
+    if not (str(data.get("iranyitoszam", "")).strip() or str(data.get("cim", "")).strip()):
+        okok.append("nincs szállítási cím")
+    if okok:
         data["statusz"] = "Bizonytalan"
-    # rendelés szállítási cím nélkül nem lehet biztos
-    if data.get("van_rendeles", True) and data.get("statusz", "").lower() == "kérte" and not (
-            str(data.get("iranyitoszam", "")).strip() or str(data.get("cim", "")).strip()):
-        data["statusz"] = "Bizonytalan"
+        biz = str(data.get("bizonytalan", "") or "").strip()
+        data["bizonytalan"] = "; ".join(x for x in ["RENDELÉS NEM BIZTOS: " + ", ".join(okok), biz] if x)
 
 
 def _dedupe_notes(parts: list) -> str:
@@ -285,7 +344,10 @@ class Pipeline:
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
             data = self.ex.extract(transcript, pe.text, pe.subject)
+            run_second_check(self.cfg, self.ex, transcript, data)
+            data["_atirat"] = transcript
             flag = apply_validation(self.cfg, data, pe.text)
+            data.pop("_atirat", None)
             self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
             save_review_file(self.cfg, pe, transcript, data)

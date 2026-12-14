@@ -38,13 +38,51 @@ SYSTEM = (
     "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
     "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
     "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
-    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'operator_kerdes' mezőbe másold ki szó szerint az operátor/robot záró kérdését (amire az ügyfél dönt), a 'valasz_idopont' mezőbe a válasz [p:mm] idejét, az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
 )
 
+
+
+def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
+    user = f"<atirat>\n{transcript}\n</atirat>"
+    if subject:
+        user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
+    if email_text.strip():
+        user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
+    return user
+
+
+# Második, független ellenőrzés: CSAK az átiratot kapja (a levél/tárgy "sikeres értékesítés" szövege nem befolyásolja)
+VERIFY_SYSTEM = (
+    "Egy magyar telefonos értékesítési hívás gépi átiratát kapod ([p:mm] időjelölésekkel). Egyetlen kérdésre "
+    "válaszolj: a hívás végén az ügyfél EGYÉRTELMŰEN beleegyezett-e, hogy megrendeli és átveszi a terméket? "
+    "Légy szigorú: 'igen' csak akkor, ha az ügyfél saját szavaival kifejezetten igent mondott a rendelésre/"
+    "küldésre, és utána nem vonta vissza, nem mondott ellent (pl. 'nem tudok menni', 'majd meglátjuk', "
+    "'gondolkodom'). Udvariassági 'jó', 'igen' a beszélgetés közben (pl. 'hall engem? - igen') NEM számít. "
+    "Ha elutasította: 'nem'. Ha nem dönthető el biztosan: 'nem egyértelmű'. Az idézeteket szó szerint, "
+    "javítás nélkül másold ki az átiratból."
+)
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "operator_kerdes": {"type": "string", "description": "Az operátor/robot szó szerinti záró kérdése"},
+        "ugyfel_valasza": {"type": "string", "description": "Az ügyfél szó szerinti döntő válasza"},
+        "valasz_idopont": {"type": "string", "description": "A válasz [p:mm] időpontja"},
+        "dontes": {"type": "string", "enum": ["igen", "nem", "nem egyértelmű"]},
+        "indoklas": {"type": "string", "description": "Egy rövid mondat, ha nem 'igen'"},
+    },
+    "required": ["operator_kerdes", "ugyfel_valasza", "valasz_idopont", "dontes", "indoklas"],
+    "additionalProperties": False,
+}
 
 def build_schema(fields: list) -> dict:
     # Sorrend számít: a modell előbb kikeresi az ügyfél igen/nem válaszát, és csak utána dönt a státuszról.
     props = {
+        "operator_kerdes": {"type": "string",
+                            "description": "Az operátor/robot SZÓ SZERINTI záró kérdése az átiratból, amire az ügyfél a "
+                                           "döntő választ adta (pl. 'Akkor küldhetjük a csomagot?'). Ha nincs ilyen, üres."},
+        "valasz_idopont": {"type": "string",
+                           "description": "A döntő válasz időpontja a felvételen, az átirat [p:mm] jelöléséből (pl. '1:42')."},
         "ugyfel_valasza": {"type": "string",
                            "description": "Az ügyfél SZÓ SZERINTI döntő válasza az átiratból (legfeljebb 15 szó) arra, "
                                           "hogy kéri-e a terméket - akkor is, ha nemet mondott."},
@@ -68,17 +106,12 @@ class Extractor:
         self.cfg = cfg
         self.schema = build_schema(cfg["fields"])
 
-    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
-        user = f"<atirat>\n{transcript}\n</atirat>"
-        if subject:
-            user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
-        if email_text.strip():
-            user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
+    def _ask(self, system: str, user: str, schema: dict) -> dict:
         resp = self.client.messages.create(
             model=self.cfg.get("model", "claude-haiku-5-5"),
             max_tokens=self.cfg.get("max_tokens", 16000),
-            system=SYSTEM,
-            output_config={"format": {"type": "json_schema", "schema": self.schema}},
+            system=system,
+            output_config={"format": {"type": "json_schema", "schema": schema}},
             messages=[{"role": "user", "content": user}],
         )
         u = resp.usage
@@ -91,6 +124,12 @@ class Extractor:
         if not text:
             raise RuntimeError("A Claude nem adott vissza strukturált választ")
         return json.loads(text)
+
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema)
+
+    def verify(self, transcript: str) -> dict:
+        return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
 
 
 class FakeExtractor:
@@ -130,20 +169,15 @@ class ClaudeCliExtractor:
             raise RuntimeError("Nem találom a Claude Code programot (claude). Telepítsd: "
                                "https://claude.com/claude-code, majd jelentkezz be egyszer a 'claude' paranccsal.")
 
-    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+    def _ask(self, system: str, user: str, schema: dict) -> dict:
         import os
         import subprocess
         import tempfile
-        user = f"<atirat>\n{transcript}\n</atirat>"
-        if subject:
-            user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
-        if email_text.strip():
-            user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
         user += ("\n\nVálaszolj KIZÁRÓLAG egyetlen JSON objektummal (semmi más szöveg), "
                  "amely pontosan ennek a JSON sémának felel meg:\n"
-                 + json.dumps(self.schema, ensure_ascii=False))
+                 + json.dumps(schema, ensure_ascii=False))
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
-            f.write(SYSTEM)
+            f.write(system)
             sys_file = f.name
         try:
             args = [self.exe, "-p", "--output-format", "json", "--tools", "",
@@ -165,6 +199,12 @@ class ClaudeCliExtractor:
         if isinstance(out.get("structured_output"), dict):
             return out["structured_output"]
         return _json_from_text(out.get("result", ""))
+
+    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema)
+
+    def verify(self, transcript: str) -> dict:
+        return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
 
 
 class EmailOnlyExtractor:
@@ -215,6 +255,9 @@ class FallbackExtractor:
         except Exception as e:
             log.warning("MI kinyerés nem sikerült (%s), csak a levélből töltöm ki", e)
             return self.fallback.extract(transcript, email_text, subject)
+
+    def verify(self, transcript: str) -> dict:
+        return self.primary.verify(transcript)
 
 
 def make_extractor(cfg: dict):
