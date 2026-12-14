@@ -86,9 +86,10 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
         van_rendeles_szoveg="igen" if data.get("van_rendeles", True) else "NEM",
     )
     megj, biz = str(ctx.get("megjegyzes", "")).strip(), str(ctx.get("bizonytalan", "")).strip()
-    igen = str(ctx.get("igen_idezet", "") or "").strip().strip('"„”')
+    valasz = str(ctx.get("ugyfel_valasza", "") or "").strip().strip('"„”')
+    cimke = "Igen" if str(ctx.get("valasz_jelentese", "")).lower() == "igen" else "Válasz"
     ctx["megjegyzes_es_ellenorzes"] = " | ".join(
-        x for x in (f"Igen: „{igen}”" if igen else "", megj, f"Ellenőrizni: {biz}" if biz else "") if x)
+        x for x in (f"{cimke}: „{valasz}”" if valasz else "", megj, f"Ellenőrizni: {biz}" if biz else "") if x)
     # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
     for name, rule in (cfg["output"].get("rules") or {}).items():
         src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text
@@ -110,14 +111,50 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     return ctx
 
 
+def _status_guard(data: dict):
+    """A státusz nem mondhat ellent az ügyfél kimásolt válaszának."""
+    if "valasz_jelentese" not in data:  # pl. csak-levél (email_only) mód
+        return
+    st = str(data.get("statusz", "") or "").strip()
+    jel = str(data.get("valasz_jelentese", "") or "").strip().lower()
+    val = str(data.get("ugyfel_valasza", "") or "").strip().lower()
+    refuse = re.search(r"\bnem\s+(kérem|kell|kérek|szeretném|szeretnék|köszönöm|érdekel|rendelek)\b", val)
+    if jel == "nem" or refuse or (jel != "igen" and re.match(r"^\W*nem\b", val)):
+        if st.lower() in ("kérte", "egyeztetni", ""):
+            data["statusz"] = "Elutasítja"
+        data["van_rendeles"] = False
+        data["bizonytalan"] = ""
+    elif jel != "igen" and st.lower() == "kérte":
+        data["statusz"] = "Bizonytalan"
+    # rendelés szállítási cím nélkül nem lehet biztos
+    if data.get("van_rendeles", True) and data.get("statusz", "").lower() == "kérte" and not (
+            str(data.get("iranyitoszam", "")).strip() or str(data.get("cim", "")).strip()):
+        data["statusz"] = "Bizonytalan"
+
+
+def _dedupe_notes(parts: list) -> str:
+    seen, out = set(), []
+    for p in parts:
+        for x in re.split(r";\s*", p or ""):
+            x = x.strip().rstrip(".")
+            key = re.sub(r"\W+", " ", x.lower()).strip()
+            words = frozenset(key.split())
+            if not x or any(words <= s or s <= words for s in seen if s):
+                continue
+            seen.add(words)
+            out.append(x)
+    return "; ".join(out)
+
+
 def apply_validation(cfg, data: dict, email_text: str) -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
-    if (cfg.get("validation") or {}).get("enabled", True):
+    _status_guard(data)
+    if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
         from .validate import validate
         notes = validate(data, email_text)
         if notes:
             biz = str(data.get("bizonytalan", "") or "").strip()
-            data["bizonytalan"] = "; ".join(x for x in [biz] + notes if x)
+            data["bizonytalan"] = _dedupe_notes([biz] + notes)
     if not data.get("van_rendeles", True):
         return False
     status = str(data.get("statusz", "") or "").strip().lower()

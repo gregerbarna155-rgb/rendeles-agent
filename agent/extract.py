@@ -38,20 +38,25 @@ SYSTEM = (
     "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
     "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
     "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
-    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. Az 'igen_idezet' mezőbe másold ki szó szerint (az átirat szövegével, javítás nélkül) az ügyfél azon mondatát, amellyel a rendelésre vagy átvételre igent mondott; ne az operátor kérdését, hanem az ügyfél válaszát."
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
 )
 
 
 def build_schema(fields: list) -> dict:
-    props = {f["key"]: {"type": "string", "description": f.get("description", f.get("label", ""))}
-             for f in fields}
-    props["bizonytalan"] = {"type": "string",
-                            "description": "Bizonytalan vagy ellenőrizendő adatok rövid felsorolása, magyarul"}
-    props["igen_idezet"] = {"type": "string",
-                            "description": "Az ügyfél SZÓ SZERINTI mondata az átiratból, amellyel a rendelésre/átvételre "
-                                           "igent mondott (legfeljebb 15 szó, idézőjel nélkül). Ha nem mondott igent, üres."}
+    # Sorrend számít: a modell előbb kikeresi az ügyfél igen/nem válaszát, és csak utána dönt a státuszról.
+    props = {
+        "ugyfel_valasza": {"type": "string",
+                           "description": "Az ügyfél SZÓ SZERINTI döntő válasza az átiratból (legfeljebb 15 szó) arra, "
+                                          "hogy kéri-e a terméket - akkor is, ha nemet mondott."},
+        "valasz_jelentese": {"type": "string", "enum": ["igen", "nem", "nem egyértelmű"],
+                             "description": "Az ugyfel_valasza jelentése: igen = kéri, nem = nem kéri."},
+    }
+    props.update({f["key"]: {"type": "string", "description": f.get("description", f.get("label", ""))}
+                  for f in fields})
     props["van_rendeles"] = {"type": "boolean",
-                             "description": "Igaz, ha a hívásban ténylegesen rendelés történt"}
+                             "description": "Igaz, ha a hívásban ténylegesen rendelés történt (valasz_jelentese = igen)"}
+    props["bizonytalan"] = {"type": "string",
+                            "description": "Ellenőrizendő adatok rövid felsorolása, magyarul, pár szóval"}
     return {"type": "object", "properties": props,
             "required": list(props.keys()), "additionalProperties": False}
 

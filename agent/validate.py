@@ -120,16 +120,16 @@ def _fix_given_names(data: dict, notes: list):
 
 
 def _compare_email_name(data: dict, email_text: str, notes: list):
-    m = re.search(r"N[eé]v\s*:\s*(.+)", email_text or "", re.I)
+    m = re.search(r"N[eé]v[ \t]*:[ \t]*([^\n]*)", email_text or "", re.I)
     if not m:
         return
     em = m.group(1).strip()
     nm = str(data.get("vevo_nev", ""))
-    if not em or not nm or len(em) > 60:
+    if not em or not nm or len(em) > 60 or re.search(r"\w+\s*:", em):
         return
     ratio = difflib.SequenceMatcher(None, _norm(em), _norm(nm)).ratio()
     if ratio < 0.6:
-        notes.append(f"a levélben más név állt ({em}), a felvétel szerintit írtam be")
+        notes.append(f"levélben más név: {em}")
 
 
 def validate(data: dict, email_text: str = "") -> list:
