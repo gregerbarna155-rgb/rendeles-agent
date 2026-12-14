@@ -179,3 +179,11 @@ runtime:
   keep_days: 7
   log_dir: logs
   max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet
+
+dashboard:
+  # Kezelőfelület a böngészőben: http://localhost:8765 (Start menü > Rendelésrögzítő > Kezelőfelület).
+  # Csak ezen a gépen érhető el, kívülről nem.
+  enabled: true
+  port: 8765
+  usd_huf: 330               # árfolyam a költség forintos becsléséhez
+  google_oauth_testing: true # a Google-projekt tesztüzemben van -> a Gmail engedély 7 naponta lejár; ezt jelzi

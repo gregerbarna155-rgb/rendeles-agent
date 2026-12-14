@@ -115,6 +115,27 @@ Fontos: a gép **ne menjen alvó módba** (Gépház → Rendszer → Energiagazd
 
 (Alternatíva: [NSSM](https://nssm.cc/) segítségével valódi Windows szolgáltatásként is futtatható.)
 
+## 7/B. Kezelőfelület (0.6.0-tól)
+
+A program futás közben egy helyi weboldalt is kiszolgál: **http://localhost:8765** (csak ezen a gépen
+érhető el). Megnyitás: asztali **Rendelésrögzítő** ikon, vagy Start menü > Rendelésrögzítő > Kezelőfelület.
+
+Mit mutat:
+- **Most**: melyik hívás feldolgozása tart, melyik lépésnél (letöltés, átírás %-kal, MI kinyerés,
+  2. ellenőrzés, táblázatba írás), hány hívás vár sorban, mikor lesz a következő Gmail-ellenőrzés.
+- **Claude felhasználás**: az előfizetés 5 órás munkamenet- és heti limitje (ugyanaz, mint a Claude
+  Code `/usage` parancsában), elhasznált tokenek, becsült költség dollárban és forintban. Előfizetéssel
+  ez nem kerül külön pénzbe: azt mutatja, mennyi lenne API-kulccsal.
+- **Összesítés** (ma / 7 nap / 30 nap / összes): meghallgatott hívások, Kérte / Elutasítja /
+  Bizonytalan / Egyeztetni, Ellenőrizendő, hibák, átlagos feldolgozási idő, óránkénti kapacitás.
+- **Hívások** listája szűrővel és kereséssel; egy sorra kattintva: döntő kérdés és válasz, kinyert adatok,
+  a hangfelvétel lejátszója és az átirat (az időpontra kattintva oda ugrik a felvételben).
+- Gombok: **Szünet / Folytatás**, **Ellenőrzés most**, hibás hívásnál **Újrapróbálás**.
+- **Rendszer**: GPU/CPU, modellek, a Gmail-engedély lejárata (tesztüzemben 7 naponként), tárhely.
+
+Beállítások a config.yaml `dashboard:` részében (port, árfolyam). Ha az agent nem fut, az ikon a korábbi
+adatokat akkor is megmutatja (csak megtekintés).
+
 ## 8. Napi működés, hibák
 
 - `logs\agent.log` – minden esemény; `logs\hibak.log` – csak a hibák.

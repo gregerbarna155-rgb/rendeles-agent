@@ -23,6 +23,7 @@ from . import audio
 from .email_parse import ParsedEmail, parse_gmail_message, pick_audio_link, unwrap_tracking_link
 from .sinks import make_sink
 from .state import StateStore
+from .stats import STATS
 
 log = logging.getLogger("agent")
 # Exe-ként (PyInstaller) a program mappája az exe mellett van, egyébként a forrás gyökere.
@@ -43,7 +44,7 @@ def setup_logging(log_dir: str):
     eh.setFormatter(fmt)
     sh = logging.StreamHandler(sys.stdout)
     sh.setFormatter(fmt)
-    for h in (fh, eh, sh):
+    for h in (fh, eh, sh, STATS.logbuf):
         root.addHandler(h)
     for noisy in ("googleapiclient", "urllib3", "httpx", "faster_whisper"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -304,6 +305,10 @@ def cleanup_old_files(cfg):
     rt = cfg.get("runtime") or {}
     days = float(rt.get("keep_days", 7))
     limit = time.time() - days * 86400
+    try:
+        STATS.cleanup(days)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Statisztika takarítás hiba: %s", e)
     dirs = [rt.get("review_dir", "data/ellenorzes"), (cfg.get("audio") or {}).get("download_dir", "data/audio")]
     for dd in dirs:
         d = Path(dd)
@@ -325,8 +330,11 @@ class Pipeline:
             cfg, gmail, transcriber, extractor, sink, state)
 
     def process(self, pe: ParsedEmail):
+        """Egy levél feldolgozása. Visszaadja: (kinyert adatok, ellenőrizendő-e, átirat)."""
         acfg = self.cfg["audio"]
         link = pick_audio_link(pe.links, acfg.get("link_patterns", []))
+        STATS.step("letoltes")
+        STATS.set(hang_url=link or "")
         if link:
             direct = unwrap_tracking_link(link) if acfg.get("unwrap_tracking_links", True) else link
             log.info("Hanglink: %s", direct)
@@ -339,18 +347,27 @@ class Pipeline:
                                     pe.message_id, att.filename, acfg["download_dir"])
         else:
             raise RuntimeError(f"Nem találtam hangfájlt a levélben. Linkek: {pe.links[:10]}")
+        STATS.set(audio_file=str(path))
         try:
+            STATS.step("atiras")
+            self.tr.on_progress = STATS.progress
             transcript = self.tr.transcribe(path, hint=pe.subject)
+            STATS.device = getattr(self.tr, "_device", "") or STATS.device
+            STATS.set(audio_seconds=getattr(self.tr, "last_duration", None), device=STATS.device)
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
+            STATS.step("kinyeres")
             data = self.ex.extract(transcript, pe.text, pe.subject)
+            STATS.step("ellenorzes")
             run_second_check(self.cfg, self.ex, transcript, data)
             data["_atirat"] = transcript
             flag = apply_validation(self.cfg, data, pe.text)
             data.pop("_atirat", None)
+            STATS.step("iras")
             self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
             save_review_file(self.cfg, pe, transcript, data)
+            return data, flag, transcript
         finally:
             if not acfg.get("keep_audio_files", False):
                 Path(path).unlink(missing_ok=True)
@@ -362,11 +379,13 @@ class Pipeline:
         cleanup_old_files(self.cfg)
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
+        STATS.matches, STATS.queue = len(ids), len(new)
         if new:
             log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
         for mid in reversed(new):  # legrégebbi először
-            if _stop:
+            if _stop or STATS.paused:
                 break
+            STATS.queue = max(0, STATS.queue - 1)
             pe = parse_gmail_message(self.gmail.get(mid))
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
@@ -375,16 +394,24 @@ class Pipeline:
                 log.info("Már szerepel a táblázatban, kihagyom: %s", pe.subject)
                 self.state.mark_ok(mid, pe.subject)
                 continue
+            STATS.call_start(mid, pe.subject, _email_name(pe.text))
             try:
-                self.process(pe)
+                data, flag, transcript = self.process(pe)
+                STATS.call_end(True, data, flagged=flag, transcript=transcript)
                 self.state.mark_ok(mid, pe.subject)
                 self.gmail.add_label(mid, g.get("processed_label"))
             except Exception as e:
                 log.exception("Hiba a levél feldolgozásakor (%s, %s): %s", mid, pe.subject, e)
+                STATS.call_end(False, error=e)
                 self.state.mark_error(mid, pe.subject, e)
                 if self.state.attempts(mid) >= max_att:
                     log.error("Feladva %d próba után: %s", max_att, pe.subject)
                     self.gmail.add_label(mid, g.get("error_label"))
+
+
+def _email_name(text: str) -> str:
+    m = re.search(r"N[eé]v\s*:\s*(.+)", text or "")
+    return m.group(1).strip()[:80] if m else ""
 
 
 def _handle_stop(*_):
@@ -495,6 +522,35 @@ def run_check(cfg):
     return all(ok for _, ok, _ in results)
 
 
+def run_ui(cfg):
+    """Kezelőfelület megnyitása. Ha az agent fut, csak a böngészőt nyitja meg; ha nem, maga szolgálja ki
+    az adatokat (megtekintés), amíg ez az ablak nyitva van."""
+    import webbrowser
+    from . import dashboard
+    port = int((cfg.get("dashboard") or {}).get("port", dashboard.DEFAULT_PORT))
+    url = f"http://localhost:{port}"
+    # az agent épp indulhat (pl. telepítés után): pár másodpercig várunk rá
+    for _ in range(8):
+        if dashboard.is_running(port):
+            webbrowser.open(url)
+            return
+        time.sleep(1)
+    logging.basicConfig(level=logging.WARNING)
+    STATS.mode = "csak_felulet"
+    STATS.version = app_version()
+    STATS.open(cfg["runtime"]["state_db"], cfg)
+    if not dashboard.start(port, ROOT):
+        sys.exit(f"A kezelőfelület nem indult el (a {port}-es port foglalt).")
+    webbrowser.open(url)
+    print("Az agent most NEM fut, a kezelőfelület csak a korábbi adatokat mutatja.")
+    print(f"Kezelőfelület: {url}  - ha bezárod ezt az ablakot, a felület is leáll.")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
@@ -502,10 +558,13 @@ def main():
     ap.add_argument("--test", action="store_true")
     ap.add_argument("--real-claude", action="store_true")
     ap.add_argument("--check", action="store_true", help="beállítások ellenőrzése")
+    ap.add_argument("--ui", action="store_true", help="kezelőfelület megnyitása a böngészőben")
     args = ap.parse_args()
 
     os.chdir(ROOT)  # relatív útvonalak a program mappájához képest
     cfg = load_config(args.config)
+    if args.ui:
+        return run_ui(cfg)
     setup_logging(cfg["runtime"]["log_dir"])
     load_api_key()
     if args.test:
@@ -518,6 +577,12 @@ def main():
 
     signal.signal(signal.SIGINT, _handle_stop)
     signal.signal(signal.SIGTERM, _handle_stop)
+    STATS.version = app_version()
+    STATS.open(cfg["runtime"]["state_db"], cfg)
+    dcfg = cfg.get("dashboard") or {}
+    if dcfg.get("enabled", True):
+        from . import dashboard
+        dashboard.start(int(dcfg.get("port", dashboard.DEFAULT_PORT)), ROOT, retry=True)
     # Induláskor (pl. gépindításkor) még nem biztos, hogy van internet: újrapróbálja.
     wait = 30
     while True:
@@ -534,18 +599,26 @@ def main():
     interval = cfg["gmail"].get("poll_interval_seconds", 60)
     backoff = interval
     while not _stop:
-        try:
-            pipe.run_once()
-            backoff = interval
-        except Exception as e:  # pl. nincs internet: vár és újrapróbál, nem áll le
-            log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
-            backoff = min(backoff * 2, 1800)
+        if not STATS.paused:
+            STATS.last_poll = time.time()
+            try:
+                pipe.run_once()
+                backoff = interval
+                STATS.last_poll_ok, STATS.last_poll_error = True, ""
+            except Exception as e:  # pl. nincs internet: vár és újrapróbál, nem áll le
+                log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
+                backoff = min(backoff * 2, 1800)
+                STATS.last_poll_ok, STATS.last_poll_error = False, str(e)[:300]
+            STATS.queue = 0 if not STATS.paused else STATS.queue
         if args.once:
             break
-        for _ in range(int(backoff)):
-            if _stop:
+        STATS.next_poll = time.time() + backoff
+        STATS.poll_now.clear()
+        end = time.time() + backoff
+        while not _stop and time.time() < end:
+            if STATS.poll_now.wait(1):  # "Ellenőrzés most" / "Folytatás" gomb
                 break
-            time.sleep(1)
+        STATS.next_poll = None
     log.info("Agent leállt.")
 
 

@@ -33,6 +33,8 @@ Name: "{app}\logs"; Flags: uninsneveruninstall; Permissions: users-modify
 Name: "{app}"; Permissions: users-modify
 
 [Icons]
+Name: "{autoprograms}\Rendelésrögzítő\Kezelőfelület"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"
+Name: "{autodesktop}\Rendelésrögzítő"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"
 Name: "{autoprograms}\Rendelésrögzítő\Beállítások szerkesztése"; Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""
 Name: "{autoprograms}\Rendelésrögzítő\Beállítások ellenőrzése"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--check"; WorkingDir: "{app}"
 Name: "{autoprograms}\Rendelésrögzítő\Kulcsok mappája"; Filename: "{app}\secrets"
@@ -42,7 +44,9 @@ Name: "{autoprograms}\Rendelésrögzítő\Naplók"; Filename: "{app}\logs"
 ; Automatikus indítás bejelentkezéskor, a háttérben (Feladatütemező). Előtte leállítja a futó példányt.
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Futó példány leállítása..."
 Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""RendelesAgent"" /SC ONLOGON /RL LIMITED /TR ""\""{app}\RendelesAgent.exe\"""""; Flags: runhidden; StatusMsg: "Automatikus indítás beállítása..."
-Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""; Description: "Beállítások megnyitása most"; Flags: postinstall nowait skipifsilent
+Filename: "schtasks.exe"; Parameters: "/Run /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Agent indítása..."
+Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"; Description: "Kezelőfelület megnyitása"; Flags: postinstall nowait skipifsilent
+Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""; Description: "Beállítások megnyitása most"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; RunOnceId: "EndTask"

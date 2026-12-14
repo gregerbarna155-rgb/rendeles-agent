@@ -1,0 +1,239 @@
+"""Kezelőfelület: helyi weboldal (csak ezen a gépen érhető el): http://localhost:8765
+
+Az agent a háttérben elindítja; a Start menü 'Kezelőfelület' ikonja (RendelesAgent.exe --ui)
+megnyitja a böngészőben. Ha az agent nem fut, a --ui saját maga szolgálja ki az adatokat
+(csak megtekintés).
+"""
+import json
+import logging
+import os
+import re
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import usage_limits
+from .stats import STATS
+
+log = logging.getLogger(__name__)
+DEFAULT_PORT = 8765
+_ROOT = Path(".")
+
+
+def _cfg():
+    return STATS.cfg or {}
+
+
+def _info():
+    cfg = _cfg()
+    d = cfg.get("dashboard") or {}
+    out = cfg.get("output") or {}
+    gs = out.get("google_sheets") or {}
+    ex = cfg.get("extraction") or {}
+    tr = cfg.get("transcription") or {}
+    g = cfg.get("gmail") or {}
+    sheet_url = ""
+    if gs.get("spreadsheet_id"):
+        sheet_url = f"https://docs.google.com/spreadsheets/d/{gs['spreadsheet_id']}/edit"
+    prov = (ex.get("provider") or "api").lower()
+    model = ex.get("claude_cli_model", "haiku") if prov in ("claude_code", "claude_cli") else ex.get("model", "")
+    info = {
+        "sheet_url": sheet_url, "sheet_tab": gs.get("worksheet") or gs.get("worksheet_name") or "",
+        "provider": prov, "model": model, "whisper": tr.get("local_model", ""),
+        "poll": g.get("poll_interval_seconds", 60), "query": g.get("query", ""),
+        "usd_huf": float(d.get("usd_huf", 330)), "keep_days": (cfg.get("runtime") or {}).get("keep_days", 7),
+        "second_check": ex.get("second_check", True),
+    }
+    # Gmail engedély: tesztüzemű Google-projektnél 7 nap után lejár (a token fájl létrehozásától)
+    tf = Path(g.get("token_file", "secrets/gmail_token.json"))
+    if not tf.is_absolute():
+        tf = _ROOT / tf
+    if tf.exists() and d.get("google_oauth_testing", True):
+        created = tf.stat().st_ctime
+        info["gmail_expires"] = created + 7 * 86400
+    # hangfájlok helye
+    ad = Path((cfg.get("audio") or {}).get("download_dir", "data/audio"))
+    if not ad.is_absolute():
+        ad = _ROOT / ad
+    try:
+        files = [f for f in ad.iterdir() if f.is_file()]
+        info["audio_files"] = len(files)
+        info["audio_mb"] = round(sum(f.stat().st_size for f in files) / 1e6, 1)
+    except OSError:
+        info["audio_files"], info["audio_mb"] = 0, 0
+    return info
+
+
+def _audio_path(message_id: str):
+    cfg = _cfg()
+    ad = Path((cfg.get("audio") or {}).get("download_dir", "data/audio"))
+    if not ad.is_absolute():
+        ad = _ROOT / ad
+    if not re.fullmatch(r"[\w-]+", message_id or "") or not ad.is_dir():
+        return None
+    for f in ad.glob(message_id + ".*"):
+        if f.is_file():
+            return f
+    return None
+
+
+def _retry(message_id: str) -> bool:
+    if not STATS.db or not re.fullmatch(r"[\w-]+", message_id or ""):
+        return False
+    with STATS._lock:
+        STATS.db.execute("DELETE FROM processed WHERE message_id=?", (message_id,))
+        STATS.db.execute("UPDATE calls SET result='hiba', error='Újrapróbálásra jelölve' WHERE message_id=?",
+                         (message_id,))
+        STATS.db.commit()
+    STATS.poll_now.set()
+    return True
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "RendelesAgent"
+
+    def log_message(self, *a):  # ne szemetelje a naplót
+        pass
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False, default=str)
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _local_only(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        return host in ("localhost", "127.0.0.1")
+
+    def do_GET(self):
+        if not self._local_only():
+            return self._send(403, {"error": "csak helyben"})
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path in ("/", "/index.html"):
+                return self._send(200, PAGE, "text/html; charset=utf-8")
+            if u.path == "/api/status":
+                return self._send(200, {"live": STATS.live(), "summary": STATS.summary(),
+                                        "limits": usage_limits.get_cached(), "info": _info()})
+            if u.path == "/api/limits":
+                return self._send(200, usage_limits.fetch(force=q.get("force") == "1"))
+            if u.path == "/api/calls":
+                return self._send(200, STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
+                                                   q.get("filter", ""), q.get("q", "")))
+            if u.path == "/api/call":
+                c = STATS.call(q.get("id", ""))
+                if c:
+                    c["has_audio"] = _audio_path(c["message_id"]) is not None
+                return self._send(200 if c else 404, c or {"error": "nincs ilyen hívás"})
+            if u.path == "/api/log":
+                return self._send(200, list(STATS.logbuf.lines))
+            if u.path == "/audio":
+                f = _audio_path(q.get("id", ""))
+                if not f:
+                    return self._send(404, {"error": "a hangfájl már nincs meg"})
+                return self._send_file(f)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Kezelőfelület hiba")
+            return self._send(500, {"error": str(e)})
+        return self._send(404, {"error": "nincs ilyen oldal"})
+
+    def _send_file(self, f: Path):
+        data = f.read_bytes()
+        ctype = {".m4a": "audio/mp4", ".mp4": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav",
+                 ".ogg": "audio/ogg"}.get(f.suffix.lower(), "application/octet-stream")
+        rng = self.headers.get("Range")
+        m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
+        if m and (m.group(1) or m.group(2)):
+            start = int(m.group(1) or 0)
+            end = int(m.group(2)) if m.group(2) else len(data) - 1
+            end = min(end, len(data) - 1)
+            part = data[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(part)))
+            self.end_headers()
+            self.wfile.write(part)
+            return
+        self._send(200, data, ctype, {"Accept-Ranges": "bytes"})
+
+    def do_POST(self):
+        # Csak a saját oldalunk hívhatja (más weboldal nem tud egyedi fejlécet küldeni előellenőrzés nélkül)
+        if not self._local_only() or self.headers.get("X-Rendeles") != "1":
+            return self._send(403, {"error": "tiltott"})
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if STATS.mode != "agent" and u.path != "/api/limits":
+            return self._send(409, {"error": "Az agent nem fut, ezért ez a gomb most nem működik."})
+        if u.path == "/api/pause":
+            STATS.paused = True
+            log.info("Szüneteltetve a kezelőfelületről")
+        elif u.path == "/api/resume":
+            STATS.paused = False
+            STATS.poll_now.set()
+            log.info("Folytatás a kezelőfelületről")
+        elif u.path == "/api/poll":
+            STATS.poll_now.set()
+        elif u.path == "/api/retry":
+            if not _retry(q.get("id", "")):
+                return self._send(400, {"error": "hibás azonosító"})
+            log.info("Újrapróbálás kérve: %s", q.get("id"))
+        else:
+            return self._send(404, {"error": "nincs ilyen művelet"})
+        return self._send(200, {"ok": True})
+
+
+def start(port: int = DEFAULT_PORT, root: Path = Path("."), retry: bool = False):
+    """Elindítja a kezelőfelületet egy háttérszálon. Ha a port foglalt: retry=True esetén a háttérben
+    30 mp-enként újrapróbálja (pl. amíg egy csak-megtekintő ablak nyitva van), különben None."""
+    global _ROOT
+    _ROOT = root
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        log.warning("A kezelőfelület nem indult el (port %s foglalt?): %s", port, e)
+        if retry:
+            def again():
+                while True:
+                    time.sleep(30)
+                    try:
+                        s2 = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+                    except OSError:
+                        continue
+                    s2.daemon_threads = True
+                    threading.Thread(target=s2.serve_forever, daemon=True, name="kezelofelulet").start()
+                    log.info("Kezelőfelület: http://localhost:%s", port)
+                    return
+            threading.Thread(target=again, daemon=True).start()
+        return None
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True, name="kezelofelulet").start()
+    log.info("Kezelőfelület: http://localhost:%s", port)
+    return srv
+
+
+def is_running(port: int = DEFAULT_PORT) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log", timeout=2) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+PAGE = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8") \
+    if (Path(__file__).parent / "dashboard.html").exists() else "<h1>Hiányzik a dashboard.html</h1>"
