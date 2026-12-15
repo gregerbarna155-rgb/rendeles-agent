@@ -89,11 +89,70 @@ def _fix_town(data: dict, notes: list):
     data["telepules"] = new
 
 
+def _given_base(w: str):
+    """('Sándor', 'né') a 'Sándorné' szóból; ('Géza', 'né') a 'Gézáné' szóból; ('Imre', '') az 'Imre' szóból."""
+    if w.lower().endswith("né") and len(w) > 4:
+        base = w[:-2]
+        if _NAMES and base not in _NAMES and base[-1:] in "áé":
+            short = base[:-1] + {"á": "a", "é": "e"}[base[-1]]
+            if short in _NAMES:
+                base = short
+        return base, w[-2:]
+    return w, ""
+
+
+def looks_like_name(s: str) -> bool:
+    """Név-e a szöveg (2-4 nagybetűs szó, köztük ismert utónév), vagy operátor által begépelt beszédfoszlány."""
+    _load()
+    words = (s or "").split()
+    return (2 <= len(words) <= 4 and all(w[:1].isupper() for w in words)
+            and any(_given_base(w)[0] in _NAMES for w in words))
+
+
+def split_glued(word: str) -> str:
+    """Összeírt név bontása: 'Baksándorné' -> 'Bak Sándorné', 'Kovácsistván' -> 'Kovács István'."""
+    _load()
+    base, suffix = _given_base(word)
+    if base.capitalize() in _NAMES:  # maga is utónév (pl. Szilveszter, Jánosné)
+        return word
+    # Csak gyakori utónévre bontunk, és a vezetéknév legalább 2 betű (Bak, Kis, Ó...)
+    for i in range(2, len(base) - 2):
+        given = base[i:].capitalize()
+        if given in COMMON:
+            return f"{base[:i].capitalize()} {given}{suffix}"
+    return word
+
+
+def name_hints(name: str) -> list:
+    """Segédadat a névjavító MI-nek: melyik szó ismert utónév, és mi a legközelebbi gyakori utónév."""
+    _load()
+    out = []
+    parts = (name or "").split()
+    if len(parts) == 1:
+        sp = split_glued(parts[0])
+        if sp != parts[0]:
+            out.append(f"'{parts[0]}' összeírt névnek tűnik: {sp}")
+    for w in parts[1:] if len(parts) > 1 else []:
+        base, _ = _given_base(w)
+        if base in _NAMES:
+            out.append(f"'{base}' ismert utónév")
+        else:
+            c = difflib.get_close_matches(base, COMMON, n=3, cutoff=0.5)
+            out.append(f"'{base}' NEM ismert utónév" + (f"; legközelebbi gyakori: {'/'.join(c)}" if c else ""))
+    return out
+
+
 def _fix_given_names(data: dict, notes: list):
     name = str(data.get("vevo_nev", "")).strip()
     if not name or not _NAMES:
         return
     parts = name.split()
+    if len(parts) == 1:
+        sp = split_glued(parts[0])
+        if sp != parts[0]:
+            log.info("Összeírt név bontva: %s -> %s", parts[0], sp)
+            data["vevo_nev"] = sp
+            parts = sp.split()
     if len(parts) < 2:
         notes.append("nincs teljes név")
         return
@@ -102,20 +161,20 @@ def _fix_given_names(data: dict, notes: list):
     known = 0
     for i in range(1, len(parts)):
         w = parts[i]
-        suffix = ""
-        base = w
-        if w.lower().endswith("né") and len(w) > 4:
-            base, suffix = w[:-2], w[-2:]
+        base, suffix = _given_base(w)
         if base in _NAMES:
             known += 1
             continue
         cands = (difflib.get_close_matches(base, COMMON, n=1, cutoff=0.6)
                  or difflib.get_close_matches(base, list(_NAMES), n=1, cutoff=0.85))
         if cands:
-            parts[i] = cands[0] + suffix
+            c = cands[0]
+            if suffix and c[-1:] in "ae":  # Géza + né -> Gézáné
+                c = c[:-1] + {"a": "á", "e": "é"}[c[-1]]
+            parts[i] = c + suffix
             changed = True
             known += 1
-            notes.append(f"keresztnév javítva: {w} -> {parts[i]}")
+            log.info("Keresztnév javítva: %s -> %s", w, parts[i])
         else:
             sugg = difflib.get_close_matches(base, COMMON + list(_NAMES), n=3, cutoff=0.5)
             if sugg:
@@ -133,6 +192,9 @@ def _compare_email_name(data: dict, email_text: str, notes: list):
     em = m.group(1).strip()
     nm = str(data.get("vevo_nev", ""))
     if not em or not nm or len(em) > 60 or re.search(r"\w+\s*:", em):
+        return
+    # Csak akkor hasonlítjuk, ha a levélben tényleg név áll (az operátor néha beszédfoszlányt gépel be).
+    if not looks_like_name(em):
         return
     ratio = difflib.SequenceMatcher(None, _norm(em), _norm(nm)).ratio()
     if ratio < 0.6:

@@ -129,6 +129,20 @@ def run_second_check(cfg, ex, transcript: str, data: dict):
         data["_ellenorzes"] = {"dontes": "hiba", "indoklas": "a második ellenőrzés nem futott le"}
 
 
+def run_refine(cfg, ex, transcript: str, email_text: str, data: dict):
+    """Név/cím javítás egy erősebb modellel (csak ha van rendelés). Hiba esetén marad az első kinyerés."""
+    ecfg = cfg.get("extraction") or {}
+    if not ecfg.get("refine", True) or not hasattr(ex, "refine_ask") or not data.get("van_rendeles", True):
+        return
+    if str(data.get("valasz_jelentese", "")).strip().lower() == "nem":
+        return
+    try:
+        from .refine import refine
+        refine(ex, transcript, email_text, data)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Név/cím javítás sikertelen, az első kinyerés marad: %s", e)
+
+
 def _norm_txt(t: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (t or "").lower())).strip()
 
@@ -382,6 +396,7 @@ class Pipeline:
             data = self.ex.extract(transcript, pe.text, pe.subject)
             STATS.step("ellenorzes")
             run_second_check(self.cfg, self.ex, transcript, data)
+            run_refine(self.cfg, self.ex, transcript, pe.text, data)
             data["_atirat"] = transcript
             flag = apply_validation(self.cfg, data, pe.text)
             data.pop("_atirat", None)
@@ -594,6 +609,7 @@ def main():
     ap.add_argument("--real-claude", action="store_true")
     ap.add_argument("--check", action="store_true", help="beállítások ellenőrzése")
     ap.add_argument("--ui", action="store_true", help="kezelőfelület megnyitása a böngészőben")
+    ap.add_argument("--nevteszt", action="store_true", help="név/cím javító MI kipróbálása kitalált eseteken")
     args = ap.parse_args()
 
     os.chdir(ROOT)  # relatív útvonalak a program mappájához képest
@@ -604,6 +620,10 @@ def main():
     load_api_key()
     if args.test:
         return run_test(cfg, args.real_claude)
+    if args.nevteszt:
+        from .extract import make_extractor
+        from .refine import selftest
+        return selftest(make_extractor(cfg["extraction"]))
     if args.check:
         ok = run_check(cfg)
         if getattr(sys, "frozen", False):

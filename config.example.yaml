@@ -63,6 +63,11 @@ transcription:
 extraction:
   # Második, független MI-ellenőrzés csak az átiratból: tényleg kérte-e az ügyfél. 'Kérte' csak ha ez is igent mond.
   second_check: true
+  # Név- és címjavítás egy erősebb modellel (összeírt nevek, elhallott utónevek/utcanevek a levél és a
+  # hivatalos listák alapján). Csak rendelésnél fut. Kb. +1 MI-hívás/rendelés.
+  refine: true
+  refine_cli_model: sonnet          # claude_code módban (haiku | sonnet | opus)
+  refine_model: claude-sonnet-5-5   # api módban
   # 6 valódi Jaguár hívással tesztelve (2026.12.12) a Haiku, Sonnet és Opus gyakorlatilag
   # ugyanolyan pontos volt (32-33/36 mező); a hibák a beszédfelismerésből jöttek (ritka nevek).
   # claude-haiku-5-5: 1 Ft alatt/hívás; claude-sonnet-5-5: kb. 8 Ft; claude-opus-5-5: kb. 17 Ft.
