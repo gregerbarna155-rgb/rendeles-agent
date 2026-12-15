@@ -195,4 +195,5 @@ runtime:
   keep_days: 7
   log_dir: logs
   workers: 3                 # ennyi hívás fut párhuzamosan (az átírás a GPU-n egymás után, a Claude párhuzamosan)
+  claude_pause_at_pct: 90     # a Claude 5 órás keretének ennyi %-ánál szünet a keret újraindulásáig (0 = ki); 100%-os heti keretnél is megáll
   max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet

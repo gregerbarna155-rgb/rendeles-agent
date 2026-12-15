@@ -489,6 +489,58 @@ def cleanup_old_files(cfg):
                 pass
 
 
+def _parse_reset(v):
+    """resets_at (ISO szöveg vagy epoch) -> epoch másodperc, vagy None."""
+    if v in (None, ""):
+        return None
+    try:
+        f = float(v)
+        return f / 1000 if f > 1e11 else f
+    except (TypeError, ValueError):
+        pass
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def claude_limit_pause(cfg, now=None):
+    """(szünet_eddig_epoch, ok). Szünet, ha a Claude 5 órás kerete elérte a
+    runtime.claude_pause_at_pct százalékot (alap 90; 0 = kikapcsolva), vagy bármely keret 100%-on
+    van (ne menjen át extra használatba). A kezelőfelület usage_limits gyorsítótárát olvassa;
+    ha az nincs vagy nem ad adatot, nincs automatikus szünet."""
+    pct = float((cfg.get("runtime") or {}).get("claude_pause_at_pct", 90) or 0)
+    if pct <= 0:
+        return 0.0, ""
+    try:
+        from . import usage_limits
+        d = usage_limits.get_cached() or {}
+    except Exception:  # noqa: BLE001
+        return 0.0, ""
+    now = now or time.time()
+    best = (0.0, "")
+    for w in d.get("windows") or []:
+        u = w.get("utilization")
+        if u is None:
+            continue
+        limit = pct if w.get("key") == "five_hour" else 100.0
+        if float(u) >= limit:
+            until = (_parse_reset(w.get("resets_at")) or now + 15 * 60) + 60
+            if until > best[0]:
+                best = (until, f"{w.get('label') or w.get('key')}: {float(u):.0f}% (határ {limit:.0f}%)")
+    return best
+
+
+def _set_stats(**kw):
+    try:
+        from .stats import STATS
+    except Exception:  # noqa: BLE001
+        return
+    for k, v in kw.items():
+        setattr(STATS, k, v)
+
+
 class Pipeline:
     def __init__(self, cfg, gmail, transcriber, extractor, sink, state):
         import threading
@@ -499,6 +551,7 @@ class Pipeline:
         self._tr_lock = threading.Lock()
         self._gmail_lock = threading.Lock()
         self._sink_lock = threading.Lock()
+        self._limit_until = 0.0  # Claude-keret miatti automatikus szünet vége
         self._claude_down_until = 0.0  # ha a Claude nem érhető el (belépés/keret), addig nem dolgozunk fel
         self._pe_cache = {}  # message id -> ParsedEmail (a nagy sor miatt ne töltsük le körönként újra)
 
@@ -579,6 +632,18 @@ class Pipeline:
         cleanup_old_files(self.cfg)
         if time.time() < self._claude_down_until:
             return 0
+        until, why = claude_limit_pause(self.cfg)
+        if until > time.time():
+            if self._limit_until <= time.time():
+                log.warning("Claude-keret: %s - szünet %s-ig, utána magától folytatja",
+                            why, time.strftime("%H:%M", time.localtime(until)))
+            self._limit_until = until
+            _set_stats(limit_paused=why, limit_paused_until=until)
+            return 0
+        if self._limit_until:
+            log.info("Claude-keret rendben, folytatom a feldolgozást")
+            self._limit_until = 0.0
+            _set_stats(limit_paused="", limit_paused_until=0.0)
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
         if new:
