@@ -164,17 +164,62 @@ def quote_in_transcript(quote: str, transcript: str) -> bool:
     return False
 
 
+def _digits(x) -> str:
+    return re.sub(r"\D", "", str(x or "").split(",")[0])
+
+
+def _address_complete(data: dict) -> bool:
+    cim = str(data.get("cim", "") or "").strip()
+    return bool(str(data.get("iranyitoszam", "")).strip() and str(data.get("telepules", "")).strip()
+                and cim and re.search(r"\d", cim) and re.search(r"[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]{3}", cim))
+
+
+_ADDR_WORD = re.compile(r"c[ií]m|h[aá]zsz[aá]m|emelet|ajt[oó]|telep[uü]l[eé]s", re.I)
+_MISSING = re.compile(r"hi[aá]ny|egyeztet|nem hangzott|meger[oő]s[ií]t|nincs megadva|pontos[ií]t|ellen[oő]riz", re.I)
+
+
+def _is_addr_missing_note(p: str) -> bool:
+    return bool(_ADDR_WORD.search(p) and _MISSING.search(p))
+
+
+def _strip_addr_notes(text: str) -> str:
+    """A 'hiányzik/egyeztetni a címet' típusú megjegyzések törlése (ha a cím valójában teljes).
+    Az eltérést leíró tételek (pl. 'házszám: felvételen 12, levélben 21') megmaradnak."""
+    parts = [p.strip() for p in re.split(r";\s*", text or "")]
+    return "; ".join(p for p in parts if p and not _is_addr_missing_note(p))
+
+
+def _add_note(data: dict, note: str):
+    megj = str(data.get("megjegyzes", "") or "").strip()
+    if note.lower() not in megj.lower():
+        data["megjegyzes"] = "; ".join(x for x in [megj, note] if x)
+
+
+def _use_verified_quotes(data: dict, transcript: str, v: dict):
+    """Ha az első kinyerés idézete nem található az átiratban, de a második ellenőrzésé igen, azt használjuk."""
+    if not transcript or not v:
+        return
+    for key in ("operator_kerdes", "ugyfel_valasza"):
+        mine, theirs = str(data.get(key, "") or ""), str(v.get(key, "") or "")
+        if theirs and not quote_in_transcript(mine, transcript) and quote_in_transcript(theirs, transcript):
+            data[key] = theirs
+            if key == "ugyfel_valasza" and v.get("valasz_idopont"):
+                data["valasz_idopont"] = v["valasz_idopont"]
+
+
 def _status_guard(data: dict):
-    """'Kérte' csak bizonyított igen esetén: van operátor-kérdés + ügyfél-válasz, az idézet tényleg elhangzott,
-    és a független második ellenőrzés is igent mondott. Minden más: Elutasítja / Bizonytalan (sárga)."""
+    """'Kérte' csak bizonyított igen esetén: az operátor rendelési kérdése és az ügyfél igenje szó szerint
+    elhangzott, a független második ellenőrzés is igent mond, és az átvételi kérdésre is van válasz.
+    Ha minden rendben van, és csak a modell gondolta hiányosnak a (valójában teljes) címet: Kérte."""
     if "valasz_jelentese" not in data:  # pl. csak-levél (email_only) mód
         return
+    transcript = data.get("_atirat", "")
+    v = data.get("_ellenorzes") or {}
+    _use_verified_quotes(data, transcript, v)
     st = str(data.get("statusz", "") or "").strip()
     jel = str(data.get("valasz_jelentese", "") or "").strip().lower()
     val = str(data.get("ugyfel_valasza", "") or "").strip()
     kerdes = str(data.get("operator_kerdes", "") or "").strip()
-    transcript = data.get("_atirat", "")
-    v = data.get("_ellenorzes") or {}
     v_dontes = str(v.get("dontes", "") or "").lower()
     refuse = re.search(r"\bnem\s+(kérem|kell|kérek|szeretném|szeretnék|köszönöm|érdekel|rendelek)\b", val.lower())
     if jel == "nem" or refuse or (jel != "igen" and re.match(r"^\W*nem\b", val.lower())) or (
@@ -184,13 +229,22 @@ def _status_guard(data: dict):
         data["van_rendeles"] = False
         data["bizonytalan"] = ""
         return
+    oka = str(data.get("egyeztetes_oka", "") or "").lower()
+    # A modell csak a cím miatt tette Egyeztetnire, de a cím (a javítás után) teljes -> elbírálás Kérteként
+    if st.lower() == "egyeztetni" and oka == "cím hiányos" and _address_complete(data):
+        st = "Kérte"
+        data["statusz"] = st
+        data["megjegyzes"] = _strip_addr_notes(str(data.get("megjegyzes", "")))
+        data["bizonytalan"] = _strip_addr_notes(str(data.get("bizonytalan", "")))
     if st.lower() != "kérte":
         return
     okok = []
     if jel != "igen":
         okok.append("az ügyfél válasza nem egyértelmű igen")
     if not kerdes:
-        okok.append("nincs meg az operátor záró kérdése")
+        okok.append("nincs meg az operátor rendelési kérdése")
+    elif transcript and not quote_in_transcript(kerdes, transcript):
+        okok.append("az idézett operátor-kérdés nem található az átiratban")
     if not val:
         okok.append("nincs meg az ügyfél igen-válasza")
     elif transcript and not quote_in_transcript(val, transcript):
@@ -202,13 +256,32 @@ def _status_guard(data: dict):
         biz = str(data.get("bizonytalan", "") or "").strip()
         data["bizonytalan"] = "; ".join(x for x in ["RENDELÉS NEM BIZTOS: " + ", ".join(okok), biz] if x)
         return
-    # a rendelés biztos, de szállítási cím nélkül nem adható fel -> egyeztetni
-    cim = str(data.get("cim", "") or "").strip()
-    if not str(data.get("iranyitoszam", "")).strip() or not cim or not re.search(r"\d", cim):
+    # A rendelés biztos. Kérte-hez az átvételi kérdésre adott válasz is kell (Barna szabálya).
+    atv = str(v.get("atveteli_valasz", "") or "").strip()
+    if v and (not atv or (transcript and not quote_in_transcript(atv, transcript))):
         data["statusz"] = "Egyeztetni"
-        megj = str(data.get("megjegyzes", "") or "").strip()
-        if "cím" not in megj.lower():
-            data["megjegyzes"] = "; ".join(x for x in [megj, "a rendelés megvan, a szállítási címet egyeztetni kell"] if x)
+        _add_note(data, "az átvételi kérdésre nincs válasz a felvételen")
+        return
+    # Ár / csomag: a független ellenőrzés szerinti végső ár
+    v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
+    ellent = str(v.get("ar_ellentmondas", "") or "").strip()
+    if (v_ar and ar and v_ar != ar) or ellent:
+        data["statusz"] = "Egyeztetni"
+        _add_note(data, "csomag/ár ellentmondásos" + (f": {ellent}" if ellent else
+                  f" (felvétel szerint {int(v_ar):,} Ft)".replace(",", " ")))
+        return
+    # szállítási cím nélkül nem adható fel -> egyeztetni
+    if not _address_complete(data):
+        data["statusz"] = "Egyeztetni"
+        if "cím" not in str(data.get("megjegyzes", "")).lower():
+            _add_note(data, "a rendelés megvan, a szállítási címet egyeztetni kell")
+    else:
+        data["megjegyzes"] = _strip_addr_notes(str(data.get("megjegyzes", "")))
+        data["bizonytalan"] = _strip_addr_notes(str(data.get("bizonytalan", "")))
+    if data["statusz"] == "Kérte":  # az átvételre igen volt: az "átvétel kétes" típusú megjegyzés ellentmondana
+        for k in ("megjegyzes", "bizonytalan"):
+            parts = [p.strip() for p in re.split(r";\s*", str(data.get(k, "") or ""))]
+            data[k] = "; ".join(p for p in parts if p and not re.search(r"[aá]tv[eé]t|[aá]tveszi", p, re.I))
 
 
 def _price_guard(data: dict, email_text: str):
@@ -540,6 +613,7 @@ def main():
     ap.add_argument("--real-claude", action="store_true")
     ap.add_argument("--check", action="store_true", help="beállítások ellenőrzése")
     ap.add_argument("--nevteszt", action="store_true", help="név/cím javító MI kipróbálása kitalált eseteken")
+    ap.add_argument("--atiras", metavar="HANGFAJL", help="egy hangfájl átírása a mostani beállításokkal (kiírja)")
     args = ap.parse_args()
 
     os.chdir(ROOT)  # relatív útvonalak a program mappájához képest
@@ -548,6 +622,10 @@ def main():
     load_api_key()
     if args.test:
         return run_test(cfg, args.real_claude)
+    if args.atiras:
+        from .transcribe import Transcriber
+        print(Transcriber(cfg["transcription"]).transcribe(args.atiras))
+        return
     if args.nevteszt:
         from .extract import make_extractor
         from .refine import selftest
