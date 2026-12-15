@@ -158,9 +158,16 @@ rendelt), rendezés az oszlopfejlécre kattintva, kereső, letöltés Excelbe. S
 **Adatok javítása** (0.6.21-től): egy rendelést megnyitva az „Adatok javítása” gombbal a név, cím,
 irányítószám, település, telefon, e-mail, termék, ár, státusz és megjegyzés átírható. Mentéskor a program
 a Google-táblázat ugyanazon sorába írja (a Gmail-azonosító alapján keresi meg, így a sorrend változása nem
-gond), és a sor „kézzel javítva” jelölést kap. Minden javítás bekerül a `data\javitasok.jsonl` naplóba
+gond), és a sor „adat módosítva” jelölést kap. Minden javítás bekerül a `data\javitasok.jsonl` naplóba
 (régi → új érték, a hozzá tartozó átiratrészlet); ebből tanul a program a következő hívásoknál.
 Csak akkor működik, ha az agent fut.
+
+**Kijavítva jelölő**: a javító űrlap alján „Kijavítva?” jelölőnégyzet van. Bepipálva és mentve eltűnik a rendelésről
+a „pontosítani” figyelmeztetés, a sor zöld lesz a felületen, és a Google-táblázatban is halványzöldre színeződik
+(a sárga „ellenőrizendő” háttér helyett). Ha minden adat jó, javítás nélkül is lezárható az „Ellenőriztem, rendben
+van” gombbal. A jelölés visszavonható (a sor újra sárga lesz). A jelölések a `data\kijavitva.json` fájlban vannak.
+A Rendelések nézetben „Kijavítva” szűrő, a „Mentés és következő” / „Következő pontosítandó” gombokkal pedig sorban
+végig lehet menni a pontosítandó rendeléseken. Az ügyfél a linken át ugyanígy jelölhet, ha javíthat.
 
 **Ugrás a hanganyagba**: az „Adat, amit érdemes pontosítani” tételek mellett ▶ m:ss gomb van, ami a
 felvételt arra a pontra tekeri, ahol az adott rész elhangzik (mint a döntő válasznál).
