@@ -57,21 +57,31 @@ SYSTEM = (
 
 
 
-def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
-    user = f"<atirat>\n{transcript}\n</atirat>"
+def _status_examples_block() -> str:
+    """A kézi státuszjavítások (a döntő párbeszéddel) példaként a kinyerő és az ellenőrző MI-nek."""
     try:
         from .learn import status_examples
         ex = status_examples()
     except Exception:  # noqa: BLE001
         ex = ""
-    if ex:
-        user += ("\n\n<korabbi_statusz_javitasok>\nA felhasználó korábban ezeket a státuszokat javította kézzel "
-                 f"(tanulj belőlük):\n{ex}\n</korabbi_statusz_javitasok>")
+    if not ex:
+        return ""
+    return ("\n\n<korabbi_statusz_javitasok>\nA felhasználó korábbi hívásoknál ezeket a döntéseket javította kézzel "
+            "(zárójelben a döntő kérdés és válasz abból a hívásból). Ezek csak példák: a mostani döntés a mostani "
+            f"átiraton múlik, de a hasonló helyzeteket ugyanígy ítéld meg:\n{ex}\n</korabbi_statusz_javitasok>")
+
+
+def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
+    user = f"<atirat>\n{transcript}\n</atirat>" + _status_examples_block()
     if subject:
         user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
     if email_text.strip():
         user += f"\n\n<email_szoveg>\n{email_text[:4000]}\n</email_szoveg>"
     return user
+
+
+def _verify_msg(transcript: str) -> str:
+    return f"<atirat>\n{transcript}\n</atirat>" + _status_examples_block()
 
 
 # Második, független ellenőrzés: CSAK az átiratot kapja (a levél/tárgy "sikeres értékesítés" szövege nem befolyásolja)
@@ -185,7 +195,7 @@ class Extractor:
 
     def _ask(self, system: str, user: str, schema: dict, model: str = "") -> dict:
         resp = self.client.messages.create(
-            model=model or self.cfg.get("model", "claude-haiku-5-5"),
+            model=model or self.cfg.get("model", "claude-sonnet-5-5"),
             max_tokens=self.cfg.get("max_tokens", 16000),
             system=system,
             output_config={"format": {"type": "json_schema", "schema": schema}},
@@ -193,7 +203,7 @@ class Extractor:
         )
         u = resp.usage
         _record_usage(u.input_tokens, u.output_tokens, getattr(u, "cache_read_input_tokens", 0) or 0,
-                      getattr(u, "cache_creation_input_tokens", 0) or 0, None, self.cfg.get("model", ""))
+                      getattr(u, "cache_creation_input_tokens", 0) or 0, None, model or self.cfg.get("model", ""))
         if resp.stop_reason == "refusal":
             raise RuntimeError("A Claude elutasította a kérést (refusal)")
         if resp.stop_reason == "max_tokens":
@@ -203,11 +213,11 @@ class Extractor:
             raise RuntimeError("A Claude nem adott vissza strukturált választ")
         return json.loads(text)
 
-    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
-        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema)
+    def extract(self, transcript: str, email_text: str = "", subject: str = "", model: str = "") -> dict:
+        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema, model)
 
-    def verify(self, transcript: str) -> dict:
-        return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
+    def verify(self, transcript: str, model: str = "") -> dict:
+        return self._ask(VERIFY_SYSTEM, _verify_msg(transcript), VERIFY_SCHEMA, model)
 
     def ask_text(self, system: str, user: str, model: str = "") -> str:
         resp = self.client.messages.create(
@@ -216,7 +226,11 @@ class Extractor:
         return "".join(b.text for b in resp.content if b.type == "text")
 
     def refine_models(self) -> list:
-        return list(self.cfg.get("refine_models") or ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+        return list(self.cfg.get("refine_models") or ["claude-sonnet-5-5", "claude-opus-5-5"])
+
+    def escalation_model(self) -> str:
+        """Erősebb modell a bizonytalan rendelési döntéshez (üres = nincs továbbadás)."""
+        return str(self.cfg.get("decision_escalation_model", "claude-opus-5-5") or "")
 
     def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
         return self._ask(system, user, schema, model or self.refine_models()[0])
@@ -282,7 +296,7 @@ class ClaudeCliExtractor:
         try:
             args = [self.exe, "-p", "--output-format", "json", "--tools", "",
                     "--system-prompt-file", sys_file,
-                    "--model", model or self.cfg.get("claude_cli_model", "haiku")]
+                    "--model", model or self.cfg.get("claude_cli_model", "sonnet")]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             p = subprocess.run(args, input=user, capture_output=True, text=True, encoding="utf-8",
                                timeout=self.cfg.get("claude_cli_timeout_seconds", 300),
@@ -294,7 +308,7 @@ class ClaudeCliExtractor:
         except Exception:
             raise RuntimeError(f"Claude Code hiba (kód {p.returncode}): {(p.stderr or p.stdout)[:300]}")
         u = out.get("usage") or {}
-        model = next(iter(out.get("modelUsage") or {}), "") or self.cfg.get("claude_cli_model", "haiku")
+        model = next(iter(out.get("modelUsage") or {}), "") or model or self.cfg.get("claude_cli_model", "sonnet")
         _record_usage(u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cache_read_input_tokens", 0),
                       u.get("cache_creation_input_tokens", 0), out.get("total_cost_usd"), model)
         if out.get("is_error"):
@@ -304,11 +318,11 @@ class ClaudeCliExtractor:
             return out["structured_output"]
         return _json_from_text(out.get("result", ""))
 
-    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
-        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema)
+    def extract(self, transcript: str, email_text: str = "", subject: str = "", model: str = "") -> dict:
+        return self._ask(SYSTEM, _user_msg(transcript, email_text, subject), self.schema, model)
 
-    def verify(self, transcript: str) -> dict:
-        return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
+    def verify(self, transcript: str, model: str = "") -> dict:
+        return self._ask(VERIFY_SYSTEM, _verify_msg(transcript), VERIFY_SCHEMA, model)
 
     def ask_text(self, system: str, user: str, model: str = "") -> str:
         """Egyszeri, szabad szöveges kérés (pl. napi kiértékelés összefoglalója). Hibánál RuntimeError."""
@@ -332,7 +346,11 @@ class ClaudeCliExtractor:
         return out["result"]
 
     def refine_models(self) -> list:
-        return list(self.cfg.get("refine_cli_models") or ["haiku", "sonnet", "opus"])
+        return list(self.cfg.get("refine_cli_models") or ["sonnet", "opus"])
+
+    def escalation_model(self) -> str:
+        """Erősebb modell a bizonytalan rendelési döntéshez (üres = nincs továbbadás)."""
+        return str(self.cfg.get("decision_escalation_cli_model", "opus") or "")
 
     def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
         return self._ask(system, user, schema, model or self.refine_models()[0])
@@ -400,14 +418,17 @@ class _LazyCli:
                 raise ClaudeUnavailable(f"Nincs telepítve a Claude Code: {e}") from e
         return self._x
 
-    def extract(self, *a):
-        return self._get().extract(*a)
+    def extract(self, *a, **k):
+        return self._get().extract(*a, **k)
 
-    def verify(self, *a):
-        return self._get().verify(*a)
+    def verify(self, *a, **k):
+        return self._get().verify(*a, **k)
 
     def refine_models(self):
         return self._get().refine_models()
+
+    def escalation_model(self):
+        return self._get().escalation_model()
 
     def ask_text(self, *a, **k):
         return self._get().ask_text(*a, **k)
@@ -422,7 +443,9 @@ class FallbackExtractor:
     def __init__(self, primary, fallback):
         self.primary, self.fallback = primary, fallback
 
-    def extract(self, transcript: str, email_text: str = "", subject: str = "") -> dict:
+    def extract(self, transcript: str, email_text: str = "", subject: str = "", model: str = "") -> dict:
+        if model:  # továbbadás erősebb modellnek: itt nincs csak-levél tartalék (hiba esetén az első döntés marad)
+            return self.primary.extract(transcript, email_text, subject, model=model)
         try:
             return self.primary.extract(transcript, email_text, subject)
         except Exception as e:
@@ -432,8 +455,8 @@ class FallbackExtractor:
             log.warning("MI kinyerés nem sikerült (%s), csak a levélből töltöm ki", e)
             return self.fallback.extract(transcript, email_text, subject)
 
-    def verify(self, transcript: str) -> dict:
-        return self.primary.verify(transcript)
+    def verify(self, transcript: str, model: str = "") -> dict:
+        return self.primary.verify(transcript, model=model) if model else self.primary.verify(transcript)
 
     def ask_text(self, system: str, user: str, model: str = "") -> str:
         try:
@@ -445,6 +468,9 @@ class FallbackExtractor:
 
     def refine_models(self) -> list:
         return self.primary.refine_models()
+
+    def escalation_model(self) -> str:
+        return self.primary.escalation_model()
 
     def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
         return self.primary.refine_ask(system, user, schema, model)

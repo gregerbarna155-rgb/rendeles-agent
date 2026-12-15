@@ -52,6 +52,9 @@ class GoogleSheetsSink:
         #       ha nincs ilyen sor, újat ír a lap aljára.  append: mindig új sor.
         self.mode = cfg.get("mode", "auto")
         self.complete_cols = [headers.index(h) for h in cfg.get("complete_when_filled", []) if h in headers]
+        # A legutóbb írt sor tényleges tartalma a lapon (oszlopnév -> érték): ehhez hasonlítva derül ki
+        # később, mit javítottak kézzel a táblázatban (tanulás a javításokból, agent/sheet_learn.py).
+        self.last_written = None
 
     def _refresh(self, force=False):
         if self.dedupe_col and (force or time.time() - self._ids_at > 300):
@@ -76,17 +79,21 @@ class GoogleSheetsSink:
         import gspread.utils as u
         cur = self.ws.row_values(row_no)
         updates = []
+        merged = []
         for i, v in enumerate(row):
-            if v in ("", None):
+            old = cur[i] if i < len(cur) else ""
+            if v in ("", None) or str(old).strip():
+                merged.append(old)  # meglévő adatot soha nem ír felül
                 continue
-            if i < len(cur) and str(cur[i]).strip():
-                continue  # meglévő adatot soha nem ír felül
+            merged.append(v)
             updates.append({"range": u.rowcol_to_a1(row_no, i + 1), "values": [[v]]})
+        self.last_written = dict(zip(self.headers, merged))
         if updates:
             self.ws.batch_update(updates, value_input_option="USER_ENTERED")
         log.info("Meglévő sor (%d.) kiegészítve, %d cella", row_no, len(updates))
 
     def append(self, row: list, highlight: bool = False):
+        self.last_written = None
         safe = []
         for v in row:
             if isinstance(v, str) and v[:1] in ("=", "@"):
@@ -105,6 +112,7 @@ class GoogleSheetsSink:
         else:
             resp = self.ws.append_row(safe, value_input_option="USER_ENTERED", table_range="A1")
             rng = resp["updates"]["updatedRange"].split("!")[-1]
+        self.last_written = dict(zip(self.headers, safe))
         self._ids_at = 0  # következő ellenőrzéskor újraolvassa
         if highlight and self.highlight_color:
             try:

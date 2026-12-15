@@ -44,6 +44,7 @@ CALL_COLS = {
     "transcript": "TEXT", "data_json": "TEXT",
     "row_json": "TEXT",  # a táblázatba írt teljes sor (oszlopnév -> érték)
     "telefon": "TEXT", "javitva": "TEXT",
+    "sheet_baseline": "TEXT",  # a sor tartalma a lapon az agent írása után: ehhez képest látszanak a kézi javítások
 }
 
 
