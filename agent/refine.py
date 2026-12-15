@@ -56,6 +56,13 @@ REFINE_SYSTEM = (
     "- Házszám, emelet, ajtó rendezett formában: '10.', '15/A', '3. 1/2' (épület/emelet/ajtó). Ha a felvételen "
     "és a levélben MÁS házszám áll, a felvétel dönt, és ezt röviden jelöld. Családi háznál az emelet/ajtó "
     "hiánya NORMÁLIS: soha ne jelöld.\n"
+    "UTCALISTA: a segédadatban a település valódi utcáinak listája (OpenStreetMap) és a hallott/gépelt "
+    "névhez legközelebbi valódi utcák állnak hasonlósággal. Ha az átirat vagy a levél utcaneve egy listás "
+    "utcához nagyon hasonló (pl. 'Endres György' -> 'Endresz György utca', 'Szabadkaink' -> 'Szabadkai utca'), "
+    "a listás, helyes alakot írd be, jelölés nélkül. Ha két listás utca is szóba jöhet, a hangzás és a levél "
+    "döntsön, és ha így sem egyértelmű, jelöld. Ha nincs hasonló a listán, a lista lehet hiányos: csak emiatt "
+    "ne jelöld. KORÁBBI EMBERI JAVÍTÁSOK: ha vannak, ezek a felhasználó kézi javításai korábbi hívásokból "
+    "(mit mire javított); tanulj belőlük (pl. ugyanaz az elhallás, ugyanaz a település), és ugyanígy javíts.\n"
     "ELLENŐRIZENDŐ ('bizonytalan'): csak az maradjon, ami a felvétel, a levél és a józan ész alapján SEM "
     "dönthető el (pl. a vezetéknév teljesen érthetetlen és a levélben sincs; két különböző házszám; az "
     "irányítószám nem létezik). Amit kijavítottál és biztos vagy benne, NE szerepeljen. Soha ne jelöld: "
@@ -83,6 +90,13 @@ REFINE_SCHEMA = {
         "cim": {"type": "string", "description": "Közterület neve, jellege, házszám, emelet/ajtó; település nélkül"},
         "javitasok": {"type": "string"},
         "bizonytalan": {"type": "string"},
+        "ellenorizendo_reszek": {
+            "type": "array",
+            "description": "A 'bizonytalan' tételei a felvétel helyével: mit kell ellenőrizni, és hol hangzik el "
+                           "az átiratban ([p:mm]). Üres lista, ha nincs ellenőrizendő.",
+            "items": {"type": "object",
+                      "properties": {"mit": {"type": "string"}, "idopont": {"type": "string"}},
+                      "required": ["mit", "idopont"], "additionalProperties": False}},
         "erosebb_segitene": {"type": "boolean",
                              "description": "Igaz, ha egy okosabb modell a meglévő szövegekből fel tudná oldani a kétséget"},
         "biztos": {"type": "boolean",
@@ -90,7 +104,7 @@ REFINE_SCHEMA = {
                                   "ellenőrizendő tétel). Hamis, ha bármelyikben bizonytalan vagy."},
     },
     "required": ["gondolatmenet", "vevo_nev", "iranyitoszam", "telepules", "cim", "javitasok", "bizonytalan",
-                 "erosebb_segitene", "biztos"],
+                 "ellenorizendo_reszek", "erosebb_segitene", "biztos"],
     "additionalProperties": False,
 }
 
@@ -112,6 +126,15 @@ def _hints(data: dict, email_text: str) -> str:
         t = towns_for_zip(z)
         lines.append(f"{z}: {', '.join(t[:8]) if t else 'NINCS ilyen irányítószám'}")
     lines += name_hints(str(data.get("vevo_nev", "")))
+    try:
+        from .streets import hint_lines
+        lines += hint_lines("felvétel szerinti cím", str(data.get("cim", "")), zip_, str(data.get("telepules", "")))
+        em_town = re.sub(r"^\W*\d{4}\W*", "", em_cim)
+        em_street = re.sub(r"^\W*\d{4}\W*[A-ZÁÉÍÓÖŐÚÜŰa-záéíóöőúüű-]+\W*", "", em_cim) if em_zip else em_cim
+        if em_street and em_street.strip() != str(data.get("cim", "")).strip():
+            lines += hint_lines("levél szerinti cím", em_street, em_zip or zip_, "")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Utcalista segédadat hiba: %s", e)
     em_nev = _email_field(email_text, r"N[eé]v")
     if em_nev and looks_like_name(em_nev):
         lines += [f"(levél) {h}" for h in name_hints(em_nev)]
@@ -126,6 +149,14 @@ def refine(ex, transcript: str, email_text: str, data: dict) -> dict:
     user = (f"<atirat>\n{transcript}\n</atirat>\n\n<email_szoveg>\n{(email_text or '')[:4000]}\n</email_szoveg>\n\n"
             f"<elso_kinyeres>\n{json.dumps(current, ensure_ascii=False)}\n</elso_kinyeres>\n\n"
             f"<segedadatok>\n{_hints(data, email_text)}\n</segedadatok>")
+    try:
+        from .learn import prompt_block
+        kor = prompt_block(data, email_text)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Korábbi javítások nem olvashatók: %s", e)
+        kor = ""
+    if kor:
+        user += f"\n\n<korabbi_emberi_javitasok>\n{kor}\n</korabbi_emberi_javitasok>"
     models = ex.refine_models() if hasattr(ex, "refine_models") else [None]
     out = {}
     for i, model in enumerate(models):
@@ -136,6 +167,12 @@ def refine(ex, transcript: str, email_text: str, data: dict) -> dict:
         if i + 1 < len(models):
             log.info("Név/cím: %s nem biztos (%s), továbbadom: %s", model, out.get("bizonytalan", ""), models[i + 1])
     data["_javito_modell"] = out.get("_modell", "")
+    # Ellenőrizendő részek a felvétel helyével (a felület ▶ gombjaihoz): a név/cím tételek a javítótól,
+    # a többi (átvétel, ár...) a kinyeréstől.
+    other = [x for x in (data.get("ellenorizendo_reszek") or []) if isinstance(x, dict)
+             and not re.search(r"n[eé]v|c[ií]m|utca|h[aá]zsz|ir[aá]ny[ií]t|telep[uü]l", str(x.get("mit", "")), re.I)]
+    mine = [x for x in (out.get("ellenorizendo_reszek") or []) if isinstance(x, dict) and x.get("mit")]
+    data["ellenorizendo_reszek"] = mine + other
     for k in FIELDS + ("bizonytalan",):
         v = out.get(k)
         if isinstance(v, str) and (v.strip() or k == "bizonytalan"):

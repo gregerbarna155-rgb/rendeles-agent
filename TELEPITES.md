@@ -208,3 +208,18 @@ A `config.yaml`-ban `transcription.device: auto` mellett a program magától a v
 NVIDIA kártyát és a CUDA könyvtárakat. Ezeket (cuBLAS és cuDNN, CUDA 12) a `C:\RendelesAgent\cuda` mappába kell
 tenni (a `*.dll` fájlokat). Ha hiányoznak, a program magától CPU-n fut tovább; a naplóban az
 "Átirat kész (cuda)" vagy "(cpu)" sor mutatja, melyiken fut.
+
+## Utcalista (OpenStreetMap)
+
+A címjavításhoz a program a magyar közterületnevek településenkénti listáját használja
+(`agent/data/utcak.json.gz`, Budapesten kerületenként). Forrás: OpenStreetMap, az Overture Maps
+2026-11-18-i kiadásán keresztül. © OpenStreetMap-közreműködők, ODbL 1.0 –
+https://www.openstreetmap.org/copyright
+
+## Claude bejelentkezés
+
+`RendelesAgent.exe --claude-belepes` ellenőrzi, hogy a Claude Code telepítve és bejelentkezve van-e,
+és ha nem, megnyitja a bejelentkezést (szükség esetén előbb telepíti a Claude Code-ot). Ha a Claude
+nem érhető el (nincs belépve, elfogyott a keret), a program NEM ír be csak a levélből kitöltött sort,
+hanem 5 percenként újrapróbálja; a levelek addig várnak (`extraction.email_only_when_unavailable: true`
+visszaállítja a régi viselkedést).

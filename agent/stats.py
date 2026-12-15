@@ -84,6 +84,7 @@ class Stats:
         self.next_poll = None
         self.queue = 0
         self.matches = 0
+        self.claude_down_until = 0.0
         self._live = {}  # párhuzamos feldolgozás: üzenetazonosító -> {"call": rekord, "cur": élő állapot}
         self._tl = threading.local()  # melyik hívás tartozik az adott szálhoz
         self.device = ""
@@ -236,6 +237,15 @@ class Stats:
             except Exception:  # noqa: BLE001
                 pass
         self._save(c)
+        with self._lock:
+            self._live.pop(c["message_id"], None)
+        self._tl.mid = None
+
+    def call_abort(self):
+        """Élő hívás eldobása rögzítés nélkül (pl. a Claude nem érhető el: a levél később újra sorra kerül)."""
+        c = self._call
+        if c is None:
+            return
         with self._lock:
             self._live.pop(c["message_id"], None)
         self._tl.mid = None

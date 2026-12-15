@@ -443,6 +443,10 @@ function render(){
   if(!V && A && (A.telepitve===false || A.belepve===false)){
     $("#authbar").style.display="flex";
     $("#authText").textContent = A.telepitve===false ? "A Claude Code nincs telepítve ezen a gépen, ezért a hívások feldolgozása áll." : ("Nincs bejelentkezve a Claude-ba, ezért a hívások feldolgozása áll." + (A.uzenet?" ("+A.uzenet+")":""));
+  } else if(!V && L.claude_down_until && L.claude_down_until*1000 > Date.now()){
+    $("#authbar").style.display="flex";
+    const t=new Date(L.claude_down_until*1000);
+    $("#authText").textContent = "A Claude most nem érhető el (belépés, keret vagy hálózat), a feldolgozás "+String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0")+"-kor próbálkozik újra. A levelek nem vesznek el.";
   } else $("#authbar").style.display="none";
   if(I.sheet_url){ const b=$("#btnSheet"); b.href=I.sheet_url; b.style.display=""; }
   if(view==="att"){ renderNow(); renderLimits(); renderTiles(); renderChart(); renderSys(); if(offset===0) loadRows(false); }

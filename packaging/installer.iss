@@ -53,6 +53,7 @@ Name: "{autoprograms}\Rendelésrögzítő\Naplók"; Filename: "{app}\logs"
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Futó példány leállítása..."
 Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""RendelesAgent"" /SC ONLOGON /RL LIMITED /TR ""\""{app}\RendelesAgentHatter.exe\"""""; Flags: runhidden; StatusMsg: "Automatikus indítás beállítása..."
 Filename: "schtasks.exe"; Parameters: "/Run /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Agent indítása..."
+Filename: "{app}\RendelesAgent.exe"; Parameters: "--claude-belepes"; WorkingDir: "{app}"; Description: "Claude bejelentkezés ellenőrzése"; Flags: postinstall skipifsilent
 Filename: "{app}\RendelesAgentUI.exe"; WorkingDir: "{app}"; Description: "Rendelésrögzítő megnyitása"; Flags: postinstall nowait skipifsilent
 Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""; Description: "Beállítások megnyitása most"; Flags: postinstall nowait skipifsilent unchecked
 

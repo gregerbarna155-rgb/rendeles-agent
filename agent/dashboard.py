@@ -219,6 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/status":
                 live = STATS.live()
                 live["viewer"] = viewer
+                live["claude_down_until"] = getattr(STATS, "claude_down_until", 0) or 0
                 info = _info()
                 if not viewer:
                     info["remote"] = remote.public_info()
