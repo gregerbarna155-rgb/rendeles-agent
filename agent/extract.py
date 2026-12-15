@@ -46,7 +46,11 @@ SYSTEM = (
     "az ügyfél előbb elutasít egy bővítést, de a hívás végén az operátor mégis a nagyobb csomaggal zár, és az "
     "ügyfél nem mond ellent, az ellentmondásos: 'Egyeztetni', egyeztetes_oka 'ár/mennyiség'. EGYEZTETÉS OKA: "
     "'cím hiányos' csak akkor, ha az irányítószám, a település, a közterület vagy a házszám TÉNYLEG hiányzik "
-    "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre."
+    "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre. Ha az ügyfél a bővítést "
+    "(pl. dupla csomag) elfogadta, és a robot megerősítette, az a végső termék és ár, akkor is, ha a levél vagy a "
+    "tárgy más árat ír: ez NEM ok az egyeztetésre. ÁRAK: a termékek ára jellemzően 5 990, 6 990, 9 990, 17 990 Ft "
+    "körüli; a beszédfelismerő ezeket gyakran elhallja ('599 forint', 'kilencezer-kilencszázkilencven'): az '599' "
+    "valójában 5 990 Ft, nem szállítási díj (a szállítás díjtalan)."
 )
 
 
@@ -77,6 +81,7 @@ VERIFY_SYSTEM = (
     "átiratban állnak. Az 'atveteli_valasz' csak akkor töltsd ki, ha az ügyfél válasza az átvételi kérdésre "
     "TÉNYLEG szerepel az átiratban (ha a felvétel a kérdés közben ér véget, vagy a válasz nem hallható, üres). "
     "A 'vegleges_ar' az utoljára elfogadott csomag teljes ára forintban, csak számjegyekkel (pl. 9990, 17990); "
+    "az elhallott árakat értelmezd (pl. '599 forint' = 5990, a szállítás díjtalan); "
     "ha a hívás végén az operátor más csomaggal/árral zár, mint amit az ügyfél elfogadott, írd le az "
     "'ar_ellentmondas' mezőbe röviden, különben üres."
 )
