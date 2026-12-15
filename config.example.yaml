@@ -69,10 +69,17 @@ extraction:
   second_check: true
   # Név- és címjavítás (összeírt nevek, elhallott utónevek/utcanevek a levél és a hivatalos listák alapján).
   # Csak rendelésnél fut. Lépcsőzetes: előbb az első modell; ha az nem biztos a névben/címben,
-  # továbbadja a következőnek (Haiku -> Sonnet -> Opus).
+  # továbbadja a következőnek (Sonnet -> Opus).
   refine: true
-  refine_cli_models: [haiku, sonnet, opus]                              # claude_code módban
-  refine_models: [claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5]  # api módban
+  refine_cli_models: [sonnet, opus]                       # claude_code módban
+  refine_models: [claude-sonnet-5-5, claude-opus-5-5]     # api módban
+  # Rendelési döntés: ha bizonytalan (a válasz nem egyértelmű, a státusz Bizonytalan, a második ellenőrzés
+  # nem egyértelmű, vagy a két döntés ellentmond), a kinyerést és az ellenőrzést ez a modell megismétli.
+  # Üresen hagyva ('') nincs továbbadás.
+  decision_escalation_cli_model: opus                     # claude_code módban
+  decision_escalation_model: claude-opus-5-5              # api módban
+  # Ezeknél az egyeztetési okoknál is az erősebb modell dönt újra (pl. ['átvétel kétes', 'ár/mennyiség']).
+  decision_escalation_on: []
   # 6 valódi Jaguár hívással tesztelve (2026.12.12) a Haiku, Sonnet és Opus gyakorlatilag
   # ugyanolyan pontos volt (32-33/36 mező); a hibák a beszédfelismerésből jöttek (ritka nevek).
   # claude-haiku-5-5: 1 Ft alatt/hívás; claude-sonnet-5-5: kb. 8 Ft; claude-opus-5-5: kb. 17 Ft.
@@ -83,8 +90,8 @@ extraction:
   #   email_only  = MI nélkül, csak a levél Név/Cím/Ár mezőiből (státusz: Bizonytalan)
   # claude_code esetén, ha a Claude Code nem elérhető, automatikusan email_only-ra vált.
   provider: claude_code
-  claude_cli_model: haiku
-  model: claude-haiku-5-5
+  claude_cli_model: sonnet
+  model: claude-sonnet-5-5
   max_tokens: 16000
   # A kinyerendő mezők. A táblázat oszlopai is ebben a sorrendben lesznek. [TIPP]
   # A kinyerendő mezők (a "key" nevekre az output.columns {kulcs} sablonjai hivatkoznak).
@@ -197,6 +204,11 @@ runtime:
   workers: 3                 # ennyi hívás fut párhuzamosan (az átírás a GPU-n egymás után, a Claude párhuzamosan)
   claude_pause_at_pct: 90     # a Claude 5 órás keretének ennyi %-ánál szünet a keret újraindulásáig (0 = ki); 100%-os heti keretnél is megáll
   max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet
+
+learning:
+  # A táblázatban (nem a kezelőfelületen) kézzel javított adatok figyelése ennyi percenként, hogy az MI
+  # a következő hívásoknál ezekből is tanuljon (egy Sheets-olvasás; 0 = kikapcsolva).
+  sheet_check_minutes: 10
 
 evaluation:
   # Kiértékelés fül: a számok tokenek nélkül készülnek; az írásos elemzés napi EGY Claude-hívás.

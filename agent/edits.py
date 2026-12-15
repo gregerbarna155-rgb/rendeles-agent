@@ -47,6 +47,8 @@ def _sheet_value(field, v):
     if field == "ar":
         digits = re.sub(r"\D", "", str(v).split(",")[0])
         return int(digits) if digits else v
+    if isinstance(v, str) and v[:1] in ("=", "@"):
+        return "'" + v  # képlet-befecskendezés ellen (a javítás szövegként kerül a lapra)
     return v
 
 
@@ -55,6 +57,14 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
     changes = {k: str(v).strip() for k, v in (changes or {}).items() if k in FIELDS}
     old = old or {}
     changes = {k: v for k, v in changes.items() if v != str(old.get(k, "") or "").strip()}
+    if "statusz" in changes:
+        from .learn import norm_status
+        st = norm_status(changes["statusz"])
+        if not st:
+            raise ValueError("Ismeretlen státusz: csak Kérte, Egyeztetni, Bizonytalan, Elutasítja vagy "
+                             "Időzített rendelés lehet.")
+        changes["statusz"] = st
+    changes = {k: v[:500] for k, v in changes.items()}
     if not changes:
         return {"ok": True, "changed": 0}
     result = {"ok": True, "changed": len(changes), "sheet": None}
@@ -128,6 +138,18 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
         prev.update({k: {"regi": old.get(k, ""), "uj": v, "ts": datetime.now().isoformat(timespec="seconds"), "ki": forras}
                      for k, v in changes.items()})
         upd["javitva"] = json.dumps(prev, ensure_ascii=False)
+        # a táblázat-figyelő (sheet_learn) ne vegye ezt még egyszer, táblázatban végzett javításnak
+        try:
+            base = json.loads(call.get("sheet_baseline") or "{}")
+        except Exception:  # noqa: BLE001
+            base = {}
+        if base:
+            from .sheet_sync import _field
+            for h in list(base):
+                f = _field(h)
+                if f in changes:
+                    base[h] = str(_sheet_value(f, changes[f]))
+            upd["sheet_baseline"] = json.dumps(base, ensure_ascii=False)
         stats.update_call(message_id, upd)
 
     # 3) javítás-napló a tanuláshoz
@@ -138,20 +160,21 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
     if any(k in changes for k in ("iranyitoszam", "telepules", "cim")):
         val = lambda k: changes.get(k, old.get(k, "")) or ""  # noqa: E731
         full_addr = ", ".join(x for x in (" ".join(x for x in (val("iranyitoszam"), val("telepules")) if x), val("cim")) if x)
+    from .learn import append, status_context
     for k, v in changes.items():
-        lines.append(json.dumps({
+        rec = {
             "ts": now, "message_id": message_id or "", "sheet_row": result["sheet"]["row"] if result["sheet"] else sheet_row,
             "mezo": k, "regi": str(old.get(k, "") or ""), "uj": v,
-            "atirat_reszlet": _snippet(transcript, old.get(k, "")) or _snippet(transcript, v),
             "email_nev": (call or {}).get("email_name", ""), "forras": forras,
             **({"uj_cim_teljes": full_addr} if full_addr else {}),
-        }, ensure_ascii=False))
+        }
+        if k == "statusz":  # a státusznál a döntő kérdés és válasz a hasznos példa, nem egy átirat-sor
+            rec["dontes_kontextus"] = status_context(call)
+        else:
+            rec["atirat_reszlet"] = _snippet(transcript, old.get(k, "")) or _snippet(transcript, v)
+        lines.append(rec)
     with _lock:
-        f = log_file(root)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        with f.open("a", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
-            fh.flush()
+        append(root, lines)
     log.info("Adatjavítás (%s, %s): %s", "ügyfél, linken át" if forras == "ugyfel" else "felület", message_id or f"sor {sheet_row}",
              ", ".join(f"{FIELDS[k]}: „{old.get(k, '')}” → „{v}”" for k, v in changes.items()))
     return result

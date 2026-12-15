@@ -136,6 +136,76 @@ def run_second_check(cfg, ex, transcript: str, data: dict):
         data["_ellenorzes"] = {"dontes": "hiba", "indoklas": "a második ellenőrzés nem futott le"}
 
 
+def decision_uncertain(cfg, data: dict) -> str:
+    """Miért bizonytalan a rendelési döntés (üres szöveg = nem bizonytalan). Ilyenkor egy erősebb modell dönt újra.
+    Bizonytalan: a modell szerint a válasz nem egyértelmű, a státusz Bizonytalan, a második ellenőrzés nem
+    egyértelmű / nem futott le, vagy a két független döntés ellentmond egymásnak. A config
+    extraction.decision_escalation_on listájában megadott egyeztetési okok (pl. 'átvétel kétes') is ide számítanak."""
+    if "valasz_jelentese" not in data:  # csak-levél (MI nélküli) kitöltés: nincs mit újradönteni
+        return ""
+    jel = str(data.get("valasz_jelentese", "") or "").strip().lower()
+    st = str(data.get("statusz", "") or "").strip().lower()
+    v = data.get("_ellenorzes")
+    dontes = str((v or {}).get("dontes", "") or "").strip().lower() if isinstance(v, dict) else ""
+    if jel not in ("igen", "nem"):
+        return f"a válasz jelentése: {jel or 'üres'}"
+    if st == "bizonytalan":
+        return "a státusz Bizonytalan"
+    if isinstance(v, dict):
+        if dontes not in ("igen", "nem"):
+            return f"a második ellenőrzés: {dontes or 'üres'}"
+        if dontes != jel:
+            return f"ellentmondás: kinyerés '{jel}', második ellenőrzés '{dontes}'"
+    okok = [str(x).strip().lower() for x in ((cfg.get("extraction") or {}).get("decision_escalation_on") or [])]
+    oka = str(data.get("egyeztetes_oka", "") or "").strip().lower()
+    if st == "egyeztetni" and oka and oka in okok:
+        return f"egyeztetés oka: {oka}"
+    return ""
+
+
+def escalate_decision(cfg, ex, transcript: str, pe, data: dict) -> dict:
+    """Ha a rendelési döntés bizonytalan, a kinyerést és a második ellenőrzést egy erősebb modellel
+    (alapból Opus) megismétli, és annak eredményét használja. Hiba esetén az első döntés marad."""
+    if not hasattr(ex, "escalation_model"):
+        return data
+    why = decision_uncertain(cfg, data)
+    if not why:
+        return data
+    try:
+        model = ex.escalation_model()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Rendelési döntés: az erősebb modell nem érhető el (%s), az első döntés marad", e)
+        return data
+    if not model:
+        return data
+    log.info("Rendelési döntés bizonytalan (%s): továbbadom: %s", why, model)
+    try:
+        STATS.note(f"bizonytalan döntés, {model} dönt újra")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        second = (cfg.get("extraction") or {}).get("second_check", True) and hasattr(ex, "verify")
+        with ThreadPoolExecutor(max_workers=2) as px:
+            f_data = px.submit(STATS.bind(ex.extract), transcript, pe.text, pe.subject, model=model)
+            f_chk = px.submit(STATS.bind(ex.verify), transcript, model=model) if second else None
+            new = f_data.result()
+            chk = f_chk.result() if f_chk else None
+    except Exception as e:  # noqa: BLE001
+        log.warning("Rendelési döntés: a(z) %s nem tudott dönteni (%s), az első döntés marad", model, e)
+        return data
+    if chk is not None:
+        new["_ellenorzes"] = chk
+    elif data.get("_ellenorzes") is not None:
+        new["_ellenorzes"] = data["_ellenorzes"]
+    new["_dontes_modell"] = model
+    new["_elso_dontes"] = {"statusz": data.get("statusz", ""), "valasz_jelentese": data.get("valasz_jelentese", ""),
+                           "ellenorzes": (data.get("_ellenorzes") or {}).get("dontes", ""), "ok": why}
+    log.info("Rendelési döntés (%s): %s / %s -> %s / %s", model, data.get("statusz"), data.get("valasz_jelentese"),
+             new.get("statusz"), new.get("valasz_jelentese"))
+    return new
+
+
 def run_refine(cfg, ex, transcript: str, email_text: str, data: dict):
     """Név/cím javítás egy erősebb modellel (csak ha van rendelés). Hiba esetén marad az első kinyerés."""
     ecfg = cfg.get("extraction") or {}
@@ -610,6 +680,7 @@ class Pipeline:
                 chk = f_chk.result()
             if chk is not None:
                 data["_ellenorzes"] = chk
+            data = escalate_decision(self.cfg, self.ex, transcript, pe, data)
             run_refine(self.cfg, self.ex, transcript, pe.text, data)
             data["_atirat"] = transcript
             flag = apply_validation(self.cfg, data, pe.text, pe.subject)
@@ -618,7 +689,13 @@ class Pipeline:
             row = build_row(self.cfg, pe, data, link, transcript)
             with self._sink_lock:
                 self.sink.append(row, highlight=flag)
+                written = getattr(self.sink, "last_written", None)
             _remember_row(self.cfg, row)
+            if written:
+                import json
+                STATS.set(sheet_baseline=json.dumps({k: (v if isinstance(v, (bool, int, float)) else str(v))
+                                                     for k, v in written.items() if k},
+                                                    ensure_ascii=False))
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
             save_review_file(self.cfg, pe, transcript, data)
             return data, flag, transcript
@@ -1009,6 +1086,11 @@ def main():
                 log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
                 backoff = min(backoff * 2, 1800)
                 STATS.last_poll_ok, STATS.last_poll_error = False, str(e)[:300]
+            try:  # a táblázatban kézzel javított adatok figyelése (tanulás), Claude nélkül
+                from . import sheet_learn
+                sheet_learn.auto(ROOT, STATS, cfg)
+            except Exception as e:  # noqa: BLE001
+                log.debug("Táblázat-javítások: %s", e)
             try:  # napi kiértékelés csendes órában (egy Claude-hívás/nap; magas keretnél kihagyja)
                 from . import evaluation
                 evaluation.auto_daily(STATS, ROOT, cfg)
