@@ -450,6 +450,7 @@ class Pipeline:
         self._tr_lock = threading.Lock()
         self._gmail_lock = threading.Lock()
         self._sink_lock = threading.Lock()
+        self._pe_cache = {}  # message id -> ParsedEmail (a nagy sor miatt ne töltsük le körönként újra)
 
     def process(self, pe: ParsedEmail):
         """Egy levél feldolgozása. Visszaadja: (kinyert adatok, ellenőrizendő-e, átirat)."""
@@ -544,8 +545,11 @@ class Pipeline:
         for mid in reversed(new):  # legrégebbi először
             if _stop or STATS.paused:
                 break
-            with self._gmail_lock:
-                pe = parse_gmail_message(self.gmail.get(mid))
+            pe = self._pe_cache.get(mid)
+            if pe is None:
+                with self._gmail_lock:
+                    pe = parse_gmail_message(self.gmail.get(mid))
+                self._pe_cache[mid] = pe
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
                 STATS.queue_skip(mid, pe.subject, "nem ránk tartozik (tárgy)")
@@ -575,6 +579,8 @@ class Pipeline:
             STATS.queue_pop(mid)
             self._handle(mid, pe)
 
+        for mid, _ in todo:
+            self._pe_cache.pop(mid, None)
         if workers == 1:
             for item in todo:
                 job(item)
