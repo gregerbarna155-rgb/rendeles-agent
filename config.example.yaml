@@ -17,7 +17,7 @@ gmail:
   # Ennél korábbi leveleket soha nem dolgoz fel (ÉÉÉÉ/HH/NN). Élesítéskor állítsd az indulás napjára.
   start_date: ''
   # Pontos tárgyellenőrzés (a tárgynak ezzel kell kezdődnie; "Fwd:" előtag megengedett).
-  priority_regex: 'ádám\s+hanggal'   # ezek a levelek előre kerülnek a sorban
+  priority_query: 'subject:"ÁDÁM HANGGAL"'   # ezek a levelek előre kerülnek a sorban (külön Gmail-keresés)
   subject_regex: '^\s*(fwd?:\s*)?új\s*-\s*ádám\s+hanggal\s*-\s*sikeres\s+értékesítés'
   poll_interval_seconds: 300
   # Feldolgozás után ezt a címkét teszi a levélre (üres = nem címkéz).

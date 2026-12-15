@@ -541,10 +541,21 @@ class Pipeline:
         STATS.set_queue(list(reversed(new)))  # a levelek adatai lent, a beolvasás után kerülnek mellé
         if new:
             log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
-        todo = []
-        for mid in reversed(new):  # legrégebbi először
-            if _stop or STATS.paused:
+        order = list(reversed(new))  # legrégebbi először
+        if g.get("priority_query") and new:  # pl. ÁDÁM HANGGAL előre: külön keresés, letöltés nélkül
+            try:
+                prio = set(self.gmail.search(f"{build_query(g)} {g['priority_query']}"))
+                order.sort(key=lambda m: 0 if m in prio else 1)  # stabil: azon belül időrend
+            except Exception as e:  # noqa: BLE001
+                log.warning("Elsőbbségi keresés sikertelen: %s", e)
+        workers = max(1, int(self.cfg["runtime"].get("workers", 3)))
+        batch = max(workers, int(self.cfg["runtime"].get("batch_size", workers * 4)))
+        # Csak a következő adagot töltjük le (a Gmail percenkénti korlátja miatt nem az egész sort)
+        todo, fetched = [], 0
+        for mid in order:
+            if _stop or len(todo) >= batch or fetched >= batch * 4:
                 break
+            fetched += 1
             pe = self._pe_cache.get(mid)
             if pe is None:
                 with self._gmail_lock:
@@ -553,17 +564,16 @@ class Pipeline:
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
                 STATS.queue_skip(mid, pe.subject, "nem ránk tartozik (tárgy)")
+                self._pe_cache.pop(mid, None)
                 continue
             todo.append((mid, pe))
-        if prio_rx:  # pl. az ÁDÁM HANGGAL levelek előre (stabil rendezés: azon belül időrend)
+        if prio_rx:  # tartalék: a tárgy alapján is előre
             todo.sort(key=lambda t: 0 if prio_rx.search(t[1].subject) else 1)
+        rest = max(0, len(order) - fetched)
+        # A felület „Sorban vár” listája: előbb ez az adag (letöltött adatokkal), utána a többi (csak azonosító,
+        # vagy ha korábban már láttuk, a tárgya) – itt nincs külön Gmail-lekérés.
         metas = {m: {"subject": p.subject, "sender": p.sender, "date": _iso_date(p.date)} for m, p in todo}
-        STATS.set_queue([m for m, _ in todo], metas.get, self.state.attempts)  # a felület „Sorban vár” listája
-        workers = max(1, int(self.cfg["runtime"].get("workers", 3)))
-        # Kis adagokban dolgozunk, hogy közben érkező (pl. ÁDÁM) levelek a következő körben előre kerüljenek.
-        batch = max(workers, int(self.cfg["runtime"].get("batch_size", workers * 4)))
-        rest = max(0, len(todo) - batch)
-        todo = todo[:batch]
+        STATS.set_queue([m for m, _ in todo] + order[fetched:], metas.get, self.state.attempts)
 
         def job(item):
             mid, pe = item
