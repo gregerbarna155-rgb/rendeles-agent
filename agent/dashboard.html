@@ -487,9 +487,15 @@ function render(){
   const bp=$("#btnPause"); bp.textContent = L.paused ? "Folytatás" : "Szünet"; bp.classList.toggle("primary", !!L.paused);
   bp.disabled = $("#btnPoll").disabled = L.mode!=="agent";
   const A=I.claude_auth;
+  $("#btnAuth").style.display="";
   if(!V && A && (A.telepitve===false || A.belepve===false)){
     $("#authbar").style.display="flex";
     $("#authText").textContent = A.telepitve===false ? "A Claude Code nincs telepítve ezen a gépen, ezért a hívások feldolgozása áll." : ("Nincs bejelentkezve a Claude-ba, ezért a hívások feldolgozása áll." + (A.uzenet?" ("+A.uzenet+")":""));
+  } else if(!V && L.limit_paused){
+    $("#authbar").style.display="flex";
+    const t=new Date((L.limit_paused_until||0)*1000), hm=String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0");
+    $("#authText").textContent = "Szünet a Claude-keret miatt ("+L.limit_paused+"). A feldolgozás "+(L.limit_paused_until?hm+"-kor":"a keret újranyílásakor")+" magától folytatódik, a levelek nem vesznek el.";
+    $("#btnAuth").style.display="none";
   } else if(!V && L.claude_down_until && L.claude_down_until*1000 > Date.now()){
     $("#authbar").style.display="flex";
     const t=new Date(L.claude_down_until*1000);

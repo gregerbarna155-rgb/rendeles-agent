@@ -85,6 +85,8 @@ class Stats:
         self.queue = 0
         self.matches = 0
         self.claude_down_until = 0.0
+        self.limit_paused = ""  # a Claude-keret miatti automatikus szünet oka (üres = nincs)
+        self.limit_paused_until = 0.0
         self._live = {}  # párhuzamos feldolgozás: üzenetazonosító -> {"call": rekord, "cur": élő állapot}
         self._tl = threading.local()  # melyik hívás tartozik az adott szálhoz
         self.device = ""

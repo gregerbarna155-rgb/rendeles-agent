@@ -220,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                 live = STATS.live()
                 live["viewer"] = viewer
                 live["claude_down_until"] = getattr(STATS, "claude_down_until", 0) or 0
+                live["limit_paused"] = getattr(STATS, "limit_paused", "") or ""
+                live["limit_paused_until"] = getattr(STATS, "limit_paused_until", 0) or 0
                 info = _info()
                 if not viewer:
                     info["remote"] = remote.public_info()
