@@ -373,7 +373,7 @@ class Pipeline:
         try:
             STATS.step("atiras")
             self.tr.on_progress = STATS.progress
-            transcript = self.tr.transcribe(path, hint=pe.subject)
+            transcript = self.tr.transcribe(path, hint=pe.subject, email_text=pe.text)
             STATS.device = getattr(self.tr, "_device", "") or STATS.device
             STATS.set(audio_seconds=getattr(self.tr, "last_duration", None), device=STATS.device)
             if not transcript.strip():

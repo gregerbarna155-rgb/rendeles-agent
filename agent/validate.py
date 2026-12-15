@@ -53,6 +53,13 @@ def _load():
             _NAMES = {}
 
 
+def towns_for_zip(zip_: str) -> list:
+    """Az irányítószámhoz tartozó település(ek) neve."""
+    _load()
+    t = _ZIP.get(str(zip_).strip(), [])
+    return t if isinstance(t, list) else [t]
+
+
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s or "").lower()
     return "".join(c for c in s if c.isalnum())
