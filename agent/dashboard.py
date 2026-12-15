@@ -238,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
                                                        force=q.get("force") == "1"))
                 return self._send(200, {"source": "local", "rows": STATS.orders(
                     q.get("since", ""), q.get("filter", ""), q.get("q", ""), int(q.get("limit", 500)))})
+            if u.path == "/api/eval":
+                from . import evaluation
+                return self._send(200, evaluation.aggregate(STATS, _ROOT, q.get("tipus", "nap"), q.get("kulcs", "")))
             if u.path == "/api/mails":
                 return self._send(200, STATS.mail_view(int(q.get("limit", 50))))
             if u.path == "/api/customers":
@@ -332,6 +335,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 log.warning("Adatjavítás nem sikerült: %s", e)
                 return self._send(400, {"error": str(e)[:300]})
+            return self._send(200, res)
+        elif u.path == "/api/eval-report":
+            try:
+                body = _read_json(self)
+                from . import evaluation
+                res = evaluation.report_async(STATS, _ROOT, _cfg(), body.get("tipus") or "nap", body.get("kulcs") or "")
+            except Exception as e:  # noqa: BLE001
+                return self._send(400, {"error": str(e)[:300]})
+            log.info("Kiértékelés indítva a kezelőfelületről: %s %s", body.get("tipus"), body.get("kulcs"))
             return self._send(200, res)
         elif u.path == "/api/retry":
             if not _retry(q.get("id", "")):

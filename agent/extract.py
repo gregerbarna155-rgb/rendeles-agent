@@ -46,7 +46,9 @@ SYSTEM = (
     "az ügyfél előbb elutasít egy bővítést, de a hívás végén az operátor mégis a nagyobb csomaggal zár, és az "
     "ügyfél nem mond ellent, az ellentmondásos: 'Egyeztetni', egyeztetes_oka 'ár/mennyiség'. EGYEZTETÉS OKA: "
     "'cím hiányos' csak akkor, ha az irányítószám, a település, a közterület vagy a házszám TÉNYLEG hiányzik "
-    "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre. Ha az ügyfél a bővítést "
+    "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre. KIÉRTÉKELÉS: a "
+    "'kiertekeles' mezőbe csak az ügyfél által TÉNYLEGESEN kimondott kifogásokat és kérdéseket írd (szó szerinti "
+    "rövid idézettel és [p:mm] idővel); ha nem volt, üres lista. Ha az ügyfél a bővítést "
     "(pl. dupla csomag) elfogadta, és a robot megerősítette, az a végső termék és ár, akkor is, ha a levél vagy a "
     "tárgy más árat ír: ez NEM ok az egyeztetésre. ÁRAK: a termékek ára jellemzően 5 990, 6 990, 9 990, 17 990 Ft "
     "körüli; a beszédfelismerő ezeket gyakran elhallja ('599 forint', 'kilencezer-kilencszázkilencven'): az '599' "
@@ -137,6 +139,35 @@ def build_schema(fields: list) -> dict:
                                "enum": ["nincs", "cím hiányos", "átvétel kétes", "visszahívás/időpont",
                                         "ár/mennyiség", "egyéb"],
                                "description": "Csak 'Egyeztetni' státusznál: a fő ok. Egyébként 'nincs'."}
+    props["kiertekeles"] = {
+        "type": "object",
+        "description": "Hívás-kiértékelés a forgatókönyv javításához. CSAK az ügyfél által ténylegesen kimondott "
+                       "kifogásokat és kérdéseket sorold fel; üres lista is jó.",
+        "properties": {
+            "kifogasok": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "tipus": {"type": "string", "enum": [
+                        "drága", "nincs rá szükség", "már van / máshol vette", "gondolkodnia kell", "nem bízik",
+                        "egészségügyi aggály", "szállítás / átvétel", "családtaggal egyeztet",
+                        "nem érti / rossz hallás", "egyéb"]},
+                    "idezet": {"type": "string", "description": "Szó szerint, röviden"},
+                    "idopont": {"type": "string", "description": "[p:mm] az átiratból"},
+                    "kezelve": {"type": "boolean", "description": "Az operátor/robot érdemben válaszolt rá"}},
+                "required": ["tipus", "idezet", "idopont", "kezelve"], "additionalProperties": False}},
+            "kerdesek": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"kerdes": {"type": "string"}, "idopont": {"type": "string"},
+                               "megvalaszolva": {"type": "boolean"}},
+                "required": ["kerdes", "idopont", "megvalaszolva"], "additionalProperties": False}},
+            "kieses_szakasz": {"type": "string", "enum": [
+                "nem esett ki", "bemutatás", "ár", "szállítás / átvétel", "adatfelvétel", "kiegészítő ajánlat",
+                "egyéb"]},
+            "kiegeszito_ajanlat": {"type": "string", "enum": ["nem volt", "elfogadta", "elutasította"]},
+            "dontes_oka": {"type": "string", "description": "Max. 12 szó"},
+            "hangulat": {"type": "string", "enum": ["pozitív", "semleges", "negatív"]}},
+        "required": ["kifogasok", "kerdesek", "kieses_szakasz", "kiegeszito_ajanlat", "dontes_oka", "hangulat"],
+        "additionalProperties": False}
     props["van_rendeles"] = {"type": "boolean",
                              "description": "Igaz, ha a hívásban ténylegesen rendelés történt (valasz_jelentese = igen)"}
     props["bizonytalan"] = {"type": "string",
@@ -177,6 +208,12 @@ class Extractor:
 
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
+
+    def ask_text(self, system: str, user: str, model: str = "") -> str:
+        resp = self.client.messages.create(
+            model=model or self.cfg.get("summary_model", "claude-sonnet-5-5"), max_tokens=8000,
+            system=system, messages=[{"role": "user", "content": user}])
+        return "".join(b.text for b in resp.content if b.type == "text")
 
     def refine_models(self) -> list:
         return list(self.cfg.get("refine_models") or ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
@@ -273,6 +310,27 @@ class ClaudeCliExtractor:
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
 
+    def ask_text(self, system: str, user: str, model: str = "") -> str:
+        """Egyszeri, szabad szöveges kérés (pl. napi kiértékelés összefoglalója). Hibánál RuntimeError."""
+        import os
+        import subprocess
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write(system)
+            sys_file = f.name
+        try:
+            p = subprocess.run([self.exe, "-p", "--output-format", "json", "--tools", "", "--system-prompt-file",
+                                sys_file, "--model", model or self.cfg.get("summary_cli_model", "sonnet")],
+                               input=user, capture_output=True, text=True, encoding="utf-8",
+                               timeout=self.cfg.get("claude_cli_timeout_seconds", 300),
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        finally:
+            os.unlink(sys_file)
+        out = json.loads(p.stdout or "{}")
+        if out.get("is_error") or "result" not in out:
+            raise RuntimeError(f"Claude Code hiba: {str(out.get('result') or p.stderr)[:300]}")
+        return out["result"]
+
     def refine_models(self) -> list:
         return list(self.cfg.get("refine_cli_models") or ["haiku", "sonnet", "opus"])
 
@@ -351,6 +409,9 @@ class _LazyCli:
     def refine_models(self):
         return self._get().refine_models()
 
+    def ask_text(self, *a, **k):
+        return self._get().ask_text(*a, **k)
+
     def refine_ask(self, *a):
         return self._get().refine_ask(*a)
 
@@ -373,6 +434,14 @@ class FallbackExtractor:
 
     def verify(self, transcript: str) -> dict:
         return self.primary.verify(transcript)
+
+    def ask_text(self, system: str, user: str, model: str = "") -> str:
+        try:
+            return self.primary.ask_text(system, user, model)
+        except Exception as e:
+            if isinstance(e, ClaudeUnavailable) or _UNAVAILABLE.search(str(e)):
+                raise ClaudeUnavailable(str(e)) from e
+            raise
 
     def refine_models(self) -> list:
         return self.primary.refine_models()

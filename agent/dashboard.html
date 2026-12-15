@@ -201,6 +201,20 @@ details[open]>summary::before{transform:rotate(90deg)}
   .kpi{border-bottom:1px solid var(--line2)}
   input[type=search]{min-width:0;flex:1}
 }
+
+.evhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.evhead .lbl{font-weight:600;min-width:150px;text-align:center}
+.ai p{margin:0 0 10px;line-height:1.55}
+.ai h4{font-size:12.5px;color:var(--muted);font-weight:600;margin:16px 0 6px;text-transform:none}
+.ai .it{padding:8px 0;border-top:1px solid var(--line2);font-size:13.5px;line-height:1.5}
+.ai .it:first-of-type{border-top:0}
+.ai .say{display:block;margin-top:3px;padding-left:10px;border-left:3px solid var(--ok)}
+.ai .why{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+tr.exp td{background:var(--hover)}
+.ex{display:grid;gap:6px;padding:4px 0}
+.ex .e{display:flex;gap:10px;align-items:flex-start;font-size:13px}
+.ex .e span{flex:1}
+.pct{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -211,6 +225,7 @@ details[open]>summary::before{transform:rotate(90deg)}
     <button data-v="rend"><svg class="i" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4"/></svg>Rendelések</button>
     <button data-v="lev"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6"/></svg>Levelek<span class="cnt" id="navQ"></span></button>
     <button data-v="vas"><svg class="i" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Vásárlók</button>
+    <button data-v="ert"><svg class="i" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-4 3 3 6-6"/></svg>Kiértékelés</button>
   </nav>
   <div class="foot">
     <div class="status stop" id="state"><i></i><span>Kapcsolódás…</span></div>
@@ -322,6 +337,38 @@ details[open]>summary::before{transform:rotate(90deg)}
       <div class="tw"><table><thead><tr><th>Idő</th><th>Tárgy</th><th>Ok</th></tr></thead>
         <tbody id="mskip"></tbody></table></div>
     </section>
+  </div>
+
+  <!-- KIÉRTÉKELÉS -->
+  <div class="page" id="vErt" style="display:none">
+    <section class="panel"><div class="toolbar evhead">
+      <span class="seg" id="evKind"><button data-k="nap" class="on">Nap</button><button data-k="het">Hét</button><button data-k="honap">Hónap</button></span>
+      <button id="evPrev" title="Előző">‹</button><span class="lbl" id="evLabel"></span><button id="evNext" title="Következő">›</button>
+      <span class="spacer"></span><span class="muted small" id="evNote"></span>
+    </div><div class="kpis" id="evKpis"></div></section>
+    <section class="panel"><div class="ph"><h2>A robot elemzése</h2><span class="spacer"></span><span class="muted small" id="evRepMeta"></span><button id="evRun" class="primary">Elemzés készítése</button></div>
+      <div class="pb ai" id="evReport"></div></section>
+    <div class="cols c11">
+      <section class="panel"><div class="ph"><h2>Leggyakoribb kifogások</h2><span class="spacer"></span><span class="muted small">kattints a példákért</span></div>
+        <div class="tw"><table><thead><tr><th>Kifogás</th><th class="n">Db</th><th class="n" title="a kiértékelt hívások hány százalékában hangzott el">Arány</th><th class="n">Reagált rá</th><th class="n">Mégis rendelt</th></tr></thead><tbody id="evKif"></tbody></table></div></section>
+      <section class="panel"><div class="ph"><h2>Megválaszolatlan kérdések</h2></div>
+        <div class="tw"><table><thead><tr><th>Kérdés</th><th class="n">Elhangzott</th><th class="n">Válasz nélkül</th></tr></thead><tbody id="evKerd"></tbody></table></div></section>
+    </div>
+    <div class="cols c11">
+      <section class="panel"><div class="ph"><h2>Hol esnek ki az ügyfelek</h2><span class="spacer"></span><span class="muted small">a nem rendelő hívások szakaszonként</span></div><div class="pb" id="evFunnel"></div></section>
+      <section class="panel"><div class="ph"><h2>Kiegészítő ajánlat</h2></div><div class="pb" id="evUpsell"></div></section>
+    </div>
+    <div class="cols c3" id="evConv"></div>
+    <div class="cols c11">
+      <section class="panel"><div class="ph"><h2>Döntés okai</h2><span class="spacer"></span><span class="muted small">+ rendelt · − nem rendelt</span></div><div class="pb" id="evOkok"></div></section>
+      <section class="panel"><div class="ph"><h2>Hangulat</h2></div><div class="pb" id="evMood"></div></section>
+    </div>
+    <section class="panel"><div class="ph"><h2>Megmenthető ügyfelek</h2><span class="spacer"></span><span class="muted small">haboztak, egyeztetést kértek vagy gondolkodási időt: érdemes visszahívni</span></div>
+      <div class="tw"><table><thead><tr><th>Időpont</th><th>Ügyfél</th><th>Telefon</th><th>Státusz</th><th>Miért</th><th></th></tr></thead><tbody id="evSave"></tbody></table></div></section>
+    <div class="cols c11">
+      <section class="panel"><div class="ph"><h2>Jó példák</h2><span class="spacer"></span><span class="muted small">kifogás után mégis rendelt</span></div><div class="pb" id="evBest"></div></section>
+      <section class="panel"><div class="ph"><h2>Tanulságos elvesztett hívások</h2></div><div class="pb" id="evWorst"></div></section>
+    </div>
   </div>
 
   <!-- VÁSÁRLÓK -->
@@ -600,6 +647,7 @@ async function openCall(id){
       <div class="m">Jelentése: ${esc(d.valasz_jelentese||"–")}${d._ellenorzes?` · 2. ellenőrzés: ${esc(d._ellenorzes.dontes||"")}${d._ellenorzes.indoklas&&d._ellenorzes.dontes!=="igen"?", "+esc(d._ellenorzes.indoklas):""}`:""}</div></div>`;
   }
   if(c.bizonytalan||(d.ellenorizendo_reszek||[]).length) h += checkBox(c.bizonytalan, d, c.transcript||"", c.has_audio, c.statusz);
+  h += evalBox(d.kiertekeles, c.has_audio);
   h += `<h3>Kinyert adatok</h3><div class="fields">
     ${f("Név", c.vevo_nev)}${f("Név a levélben", c.email_name)}${f("Irányítószám", c.iranyitoszam)}${f("Település", c.telepules)}
     ${f("Cím", c.cim)}${f("Termék", c.termek)}${f("Ár", c.ar)}${f("Megjegyzés", c.megjegyzes)}
@@ -731,6 +779,16 @@ function checkItems(bizonytalan, data, transcript){
     ? data.ellenorizendo_reszek.map(x=>({text:x.mit||"", t:x.idopont||findTime(x.mit, transcript)}))
     : String(bizonytalan||"").split(/\s*;\s*/).filter(Boolean).map(x=>({text:x, t:findTime(x, transcript)}));
   return parts; }
+function evalBox(k, hasAudio){
+  if(!k || typeof k!=="object") return "";
+  const kif=(k.kifogasok||[]), q=(k.kerdesek||[]);
+  if(!kif.length && !q.length && !k.dontes_oka) return "";
+  const j=t=> t&&hasAudio ? `<button class="jump" data-t="${esc(String(t).replace(/[\[\]]/g,""))}">▶ ${esc(String(t).replace(/[\[\]]/g,""))}</button>` : "";
+  return `<h3>Kiértékelés</h3><div class="chklist">`
+    + (k.dontes_oka?`<div class="ci"><span><b>Döntés oka:</b> ${esc(k.dontes_oka)}${k.kieses_szakasz&&k.kieses_szakasz!=="nem esett ki"?` · kiesett: ${esc(k.kieses_szakasz)}`:""}${k.kiegeszito_ajanlat&&k.kiegeszito_ajanlat!=="nem volt"?` · kiegészítő ajánlat: ${esc(k.kiegeszito_ajanlat)}`:""}</span></div>`:"")
+    + kif.map(x=>`<div class="ci"><span><b>Kifogás (${esc(x.tipus)}):</b> „${esc(x.idezet)}” <span class="muted small">${x.kezelve?"reagált rá":"nem reagált rá"}</span></span>${j(x.idopont)}</div>`).join("")
+    + q.map(x=>`<div class="ci"><span><b>Kérdés:</b> ${esc(x.kerdes)} <span class="muted small">${x.megvalaszolva?"megválaszolva":"válasz nélkül"}</span></span>${j(x.idopont)}</div>`).join("")
+    + `</div>`; }
 function checkBox(bizonytalan, data, transcript, hasAudio, statusz){
   const items=checkItems(bizonytalan, data, transcript); if(!items.length) return "";
   return `<div class="box warn"><b>Adat, amit érdemes pontosítani</b>${statusz==="Kérte"?" (a rendelés ettől még érvényes)":""}
@@ -922,13 +980,85 @@ async function loadMails(){
 }
 $("#mdone").onclick = e => { const tr=e.target.closest("tr[data-id]"); if(tr) openCall(tr.dataset.id); };
 
+
+// ---------- kiértékelés ----------
+let EV={kind:"nap", key:"", data:null, open:null};
+const pc = v => v==null ? "–" : (String(v).replace(".",",")+"%");
+async function openCallAt(id,t){ await openCall(id); if(!t) return; const p=$("#player"); if(!p) return toast("A hangfájl már nincs meg");
+  const [m,s2]=String(t).split(":").map(Number); p.currentTime=Math.max(0,m*60+s2-2); p.play().catch(()=>{}); }
+function jumpBtn(x){ return `<button class="jump" data-call="${esc(x.id)}" data-at="${esc(x.idopont||"")}" title="Hívás megnyitása${x.idopont?" és meghallgatás innen":""}">▶ ${esc(x.idopont||"hívás")}</button>`; }
+function convPanel(title, items){
+  const mx=Math.max(1,...items.map(x=>x.konverzio||0));
+  return `<section class="panel"><div class="ph"><h2>${title}</h2><span class="spacer"></span><span class="muted small">konverzió</span></div><div class="pb">${
+    barsList(items.slice(0,10).map(x=>[x.nev, x.konverzio||0, `${pc(x.konverzio)} <span class="muted small">(${x.rendeles}/${x.hivas})</span>`]), mx)}</div></section>`; }
+function rep(r, run, err){
+  if(run) return `<p class="muted">Az elemzés készül, ez kb. fél-egy perc…</p>`;
+  if(!r) return `<p class="muted">Ehhez az időszakhoz még nincs elemzés.${err?` <span style="color:var(--bad)">${esc(err)}</span>`:""}</p>
+    <p class="muted small">A számok lent tokenek nélkül, élőben frissülnek. Az írásos elemzést (kifogásokra javasolt válaszok, javítási javaslatok a hívásmenethez) a robot naponta egyszer, este 22 után magától elkészíti; ha a Claude-keret magas, kihagyja és később próbálja. A gombbal most is kérhetsz egyet (kb. 5–10 hívás feldolgozásának megfelelő keret).</p>`;
+  const e=r.eredmeny||{};
+  let h=`<p>${esc(e.osszefoglalo||"")}</p>`;
+  if((e.fo_kifogasok||[]).length) h+=`<h4>Fő kifogások és javasolt válasz</h4>`+e.fo_kifogasok.map(x=>`<div class="it"><b>${esc(x.kifogas)}</b><span class="why">${esc(x.miert_fontos)}</span><span class="say">„${esc(x.javasolt_valasz)}”</span></div>`).join("");
+  if((e.megvalaszolatlan_kerdesek||[]).length) h+=`<h4>Megválaszolatlan kérdések</h4>`+e.megvalaszolatlan_kerdesek.map(x=>`<div class="it"><b>${esc(x.kerdes)}</b><span class="say">„${esc(x.javasolt_valasz)}”</span></div>`).join("");
+  if((e.script_javaslatok||[]).length) h+=`<h4>Hol lehetne javítani a hívásmeneten</h4>`+e.script_javaslatok.map(x=>`<div class="it"><b>${esc(x.hol)}</b>${x.jelenleg?`<span class="why">Most: ${esc(x.jelenleg)}</span>`:""}<span class="say">${esc(x.javaslat)}</span><span class="why">${esc(x.indok)}</span></div>`).join("");
+  if((e.kiprobalando||[]).length) h+=`<h4>Érdemes kipróbálni</h4>`+e.kiprobalando.map(x=>`<div class="it">${esc(x)}</div>`).join("");
+  if(e.adat_megjegyzes) h+=`<p class="muted small" style="margin-top:12px">${esc(e.adat_megjegyzes)}</p>`;
+  return h; }
+function listBox(items, empty){ return items.length ? `<div class="ex">${items.map(x=>`<div class="e"><span><b>${esc(x.nev||"Ismeretlen")}</b> <span class="muted small">${hhmm(x.datum)} · ${esc(x.statusz||"")}</span><br>${esc(x.ok||"")}</span>${jumpBtn(x)}</div>`).join("")}</div>` : `<div class="muted small">${empty}</div>`; }
+async function loadEval(){
+  const j = await getJ(`/api/eval?tipus=${EV.kind}&kulcs=${encodeURIComponent(EV.key)}`);
+  EV.data=j; EV.key=j.kulcs; const o=j.osszes;
+  $("#evLabel").textContent=j.cimke;
+  $("#evNext").disabled = j.kezdet > new Date().toISOString().slice(0,10);
+  $("#evNote").textContent = o.hivas && o.kiertekelt<o.hivas ? `${o.kiertekelt} hívás részletes kiértékeléssel (a régebbiek csak a számokban szerepelnek)` : "";
+  $("#evKpis").innerHTML = kpi(nf.format(o.hivas),"Hívás") + kpi(nf.format(o.rendeles),"Rendelés","Kérte státusz","ok") + kpi(pc(o.konverzio),"Konverzió")
+    + kpi(nf.format(o.nem_rendelt),"Nem rendelt") + kpi(dur(o.atlag_hossz_rendelt),"Átl. hossz, ha rendelt") + kpi(dur(o.atlag_hossz_nem),"Átl. hossz, ha nem");
+  const V=S?.live?.viewer;
+  $("#evRun").style.display = V ? "none" : "";
+  $("#evRun").textContent = j.jelentes ? "Elemzés újrakészítése" : "Elemzés készítése";
+  $("#evRun").disabled = !!j.jelentes_fut;
+  $("#evRepMeta").textContent = j.jelentes ? `készült ${hhmm(j.jelentes.keszult)} · ${j.jelentes.kiertekelt} hívásból` : "";
+  $("#evReport").innerHTML = rep(j.jelentes, j.jelentes_fut, j.jelentes_hiba);
+  $("#evKif").innerHTML = j.kifogasok.map((x,i)=>`<tr data-i="${i}" style="cursor:pointer"><td>${esc(x.tipus)}</td><td class="n">${x.n}</td><td class="n">${pc(x.arany)}</td><td class="n">${pc(x.kezelve)}</td><td class="n">${pc(x.utana_rendelt)}</td></tr>`
+    + (EV.open===i ? `<tr class="exp"><td colspan="5"><div class="ex">${x.peldak.map(p=>`<div class="e"><span>„${esc(p.idezet)}” <span class="muted small">${esc(p.nev)} · ${esc(p.statusz)}${p.kezelve?" · reagált":" · nem reagált"}</span></span>${jumpBtn(p)}</div>`).join("")}</div></td></tr>` : "")).join("")
+    || `<tr><td colspan="5" class="empty">Nincs még kifogás ebben az időszakban.</td></tr>`;
+  $("#evKerd").innerHTML = j.kerdesek.map(x=>`<tr><td>${esc(x.kerdes)}${x.peldak[0]?` <span style="float:right">${jumpBtn(x.peldak.find(p=>!p.megvalaszolva)||x.peldak[0])}</span>`:""}</td><td class="n">${x.n}</td><td class="n">${x.megvalaszolatlan}</td></tr>`).join("")
+    || `<tr><td colspan="3" class="empty">Nincs megválaszolatlan kérdés.</td></tr>`;
+  const t=j.tolcser, mx=Math.max(1,...t.map(x=>x.eljutott));
+  $("#evFunnel").innerHTML = o.kiertekelt ? barsList(t.map(x=>[x.szakasz, x.eljutott, `${x.eljutott} <span class="muted small">−${x.kiesett} (${pc(x.kiesett_arany)})</span>`]), mx)
+    + `<div class="muted small" style="margin-top:10px">A sáv: hány ügyfél jutott el a hívás adott részéig; mellette, hányan estek ki ott.</div>` : `<div class="muted small">Még nincs adat.</div>`;
+  const u=j.kiegeszito, umx=Math.max(1,...u.map(x=>x.hivas));
+  $("#evUpsell").innerHTML = u.length ? barsList(u.map(x=>[x.nev, x.hivas, `${x.hivas} <span class="muted small">· ${pc(x.konverzio)} rendelt</span>`]), umx)
+    + `<div class="muted small" style="margin-top:10px">Ha az „elutasította” sorban is magas a rendelés, az ajánlat nem rontja az alaprendelést.</div>` : `<div class="muted small">Még nincs adat.</div>`;
+  const c=j.konverzio;
+  $("#evConv").innerHTML = convPanel("Levéltípus", c.lista) + convPanel("Termék", c.termek) + convPanel("Ár", c.ar) + convPanel("Napszak", c.napszak) + convPanel("Hívás hossza", c.hossz)
+    + (EV.kind!=="nap" ? convPanel("Napok", j.napok.map(x=>({...x, nev:x.nev.slice(5).replace("-",".")+"."}))) : "");
+  const ok=j.dontes_okok; $("#evOkok").innerHTML = barsList(ok.map(x=>[x.ok, x.n]), Math.max(1,...ok.map(x=>x.n)));
+  const hm=Object.entries(j.hangulat); $("#evMood").innerHTML = barsList(hm.map(([k,v])=>[k,v]), Math.max(1,...hm.map(x=>x[1])));
+  $("#evSave").innerHTML = j.megmentheto.map(x=>`<tr><td class="num" style="white-space:nowrap">${hhmm(x.datum)}</td><td>${esc(x.nev||"–")}</td><td class="num">${esc(x.telefon||"")}</td><td>${esc(x.statusz)}</td><td>${esc(x.ok||"")}</td><td>${jumpBtn(x)}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="empty">Nincs ilyen ügyfél ebben az időszakban.</td></tr>`;
+  $("#evBest").innerHTML = listBox(j.legjobb, "Még nincs ilyen hívás.");
+  $("#evWorst").innerHTML = listBox(j.leggyengebb, "Még nincs ilyen hívás.");
+  if(j.jelentes_fut){ clearTimeout(EV.t); EV.t=setTimeout(()=>{ if(view==="ert") loadEval(); }, 3000); }
+}
+$("#evKind").onclick = e => { const b=e.target.closest("button"); if(!b) return; EV.kind=b.dataset.k; EV.key=""; EV.open=null;
+  $$("#evKind button").forEach(x=>x.classList.toggle("on",x===b)); loadEval(); };
+$("#evPrev").onclick = ()=>{ if(EV.data){ EV.key=EV.data.elozo; EV.open=null; loadEval(); } };
+$("#evNext").onclick = ()=>{ if(EV.data){ EV.key=EV.data.kovetkezo; EV.open=null; loadEval(); } };
+$("#evKif").onclick = e => { if(e.target.closest("[data-call]")) return; const tr=e.target.closest("tr[data-i]"); if(!tr) return; const i=+tr.dataset.i; EV.open = EV.open===i ? null : i; loadEval(); };
+$("#vErt").addEventListener("click", e => { const b=e.target.closest("[data-call]"); if(!b) return; e.stopPropagation(); openCallAt(b.dataset.call, b.dataset.at); });
+$("#evRun").onclick = async ()=>{ $("#evRun").disabled=true;
+  const r=await fetch("/api/eval-report",{method:"POST",headers:{"X-Rendeles":"1","Content-Type":"application/json"},body:JSON.stringify({tipus:EV.kind,kulcs:EV.key})});
+  const j=await r.json().catch(()=>({})); if(!r.ok){ toast(j.error||"Nem sikerült"); $("#evRun").disabled=false; return; }
+  toast("Az elemzés elindult"); setTimeout(loadEval, 800); };
+setInterval(()=>{ if(view==="ert") loadEval(); }, 15000);
+
 // ---------- navigáció ----------
-const TITLES={att:"Áttekintés", rend:"Rendelések", lev:"Levelek", vas:"Vásárlók"};
+const TITLES={att:"Áttekintés", rend:"Rendelések", lev:"Levelek", vas:"Vásárlók", ert:"Kiértékelés"};
 function show(v){
   view=v; $$("#nav button").forEach(x=>x.classList.toggle("on",x.dataset.v===v));
-  $("#vAtt").style.display=v==="att"?"":"none"; $("#vRend").style.display=v==="rend"?"":"none"; $("#vVas").style.display=v==="vas"?"":"none"; $("#vLev").style.display=v==="lev"?"":"none";
+  $("#vAtt").style.display=v==="att"?"":"none"; $("#vRend").style.display=v==="rend"?"":"none"; $("#vVas").style.display=v==="vas"?"":"none"; $("#vLev").style.display=v==="lev"?"":"none"; $("#vErt").style.display=v==="ert"?"":"none";
   $("#pageTitle").textContent=TITLES[v];
-  if(v==="att" && S) render(); if(v==="rend") loadOrders(true); if(v==="vas") loadCustomers(true); if(v==="lev"){ MKEY=""; loadMails(); }
+  if(v==="att" && S) render(); if(v==="rend") loadOrders(true); if(v==="vas") loadCustomers(true); if(v==="lev"){ MKEY=""; loadMails(); } if(v==="ert") loadEval();
   window.scrollTo(0,0);
 }
 $("#nav").onclick = e => { const b=e.target.closest("button"); if(b) show(b.dataset.v); };

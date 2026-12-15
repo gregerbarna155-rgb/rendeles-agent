@@ -168,6 +168,14 @@ felvételt arra a pontra tekeri, ahol az adott rész elhangzik (mint a döntő v
 **Claude-belépés figyelmeztetés**: ha a Claude nincs bejelentkezve (vagy lejárt), a felület tetején piros
 sáv jelenik meg „Bejelentkezés a Claude-ba” gombbal.
 
+**Kiértékelés fül** (0.6.22-től): napi / heti / havi bontásban a hívások elemzése a hívásmenet (script)
+fejlesztéséhez: konverzió levéltípus, termék, ár, napszak és hívás hossza szerint; leggyakoribb kifogások
+(idézetekkel, ▶ ugrással a felvételbe), megválaszolatlan kérdések, hol esnek ki az ügyfelek, kiegészítő ajánlat
+hatása, döntés okai, hangulat, megmenthető (visszahívandó) ügyfelek, jó és tanulságos példák. Ezeket a program
+hívásonként a kinyerés során címkézi (kb. +10–15% token), az összesítés tokenek nélkül készül. Az írásos
+elemzést (javasolt válaszok, javítási javaslatok) naponta egyszer, 22 óra után egy Claude-hívás írja meg; ha a
+Claude 5 órás kerete 80% fölött van, kihagyja és később próbálja. Gombbal is kérhető. Beállítás: `evaluation:`.
+
 **Élő nézet ügyfélnek** (előkészítve, alapból kikapcsolva): `dashboard.remote.enabled: true` mellett a
 felület kívülről csak felhasználónévvel és jelszóval nyílik meg, és ott csak megtekinthető (nincs
 Szünet/Ellenőrzés/Újrapróbálás, nincs napló). Az internetes elérés (alagút) még nincs beállítva.

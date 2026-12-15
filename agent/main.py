@@ -933,6 +933,11 @@ def main():
                 log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
                 backoff = min(backoff * 2, 1800)
                 STATS.last_poll_ok, STATS.last_poll_error = False, str(e)[:300]
+            try:  # napi kiértékelés csendes órában (egy Claude-hívás/nap; magas keretnél kihagyja)
+                from . import evaluation
+                evaluation.auto_daily(STATS, ROOT, cfg)
+            except Exception as e:  # noqa: BLE001
+                log.debug("Kiértékelés: %s", e)
             if rest and not args.once and not _stop and not STATS.paused:
                 log.info("Még %d levél vár, folytatom", rest)  # nincs szünet a körök között
                 continue
