@@ -153,6 +153,51 @@ def _sheet_sync():
     return _sync["obj"]
 
 
+def _marks(rows):
+    """Kijavítva-jelölések rátétele a felületnek küldött sorokra."""
+    try:
+        from . import kijavitva
+        return kijavitva.annotate(_ROOT, rows)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Kijavítva-jelölések beolvasása nem sikerült: %s", e)
+        return rows
+
+
+def _orders(sync, q):
+    """Rendelések (táblázatból vagy helyi adatból) a kijavítva-jelölésekkel; „kijavitva” szűrő is."""
+    filt = q.get("filter", "")
+    base_filt = "" if filt == "kijavitva" else filt
+    if sync and q.get("source") != "local":
+        out = sync.orders(STATS, q.get("since", ""), base_filt, q.get("q", ""), force=q.get("force") == "1")
+    else:
+        out = {"source": "local", "rows": STATS.orders(q.get("since", ""), base_filt, q.get("q", ""),
+                                                       int(q.get("limit", 500)))}
+    rows = _marks(out.get("rows") or [])
+    if filt == "kijavitva":
+        rows = [r for r in rows if r.get("kijavitva")]
+    elif filt == "ellenorizendo":
+        rows = [r for r in rows if r.get("flagged")]
+    out["rows"] = rows
+    return out
+
+
+def _edit(body, forras):
+    """Adatjavítás + (ha a kérés tartalmazza) a „Kijavítva?” jelölés mentése."""
+    from . import edits
+    mid, srow = body.get("message_id") or "", body.get("sheet_row")
+    changes, old = body.get("changes") or {}, body.get("old") or {}
+    sync = _sheet_sync()
+    res = edits.apply(_ROOT, STATS, sync, mid, srow, changes, old, forras=forras) if changes else {"ok": True, "changed": 0}
+    if "kijavitva" in body:
+        from . import kijavitva
+        cur = dict(old)
+        cur.update({k: str(v).strip() for k, v in changes.items()})
+        gs = ((_cfg().get("output") or {}).get("google_sheets") or {})
+        res["kijavitva"] = kijavitva.set_mark(_ROOT, STATS, sync, mid, srow, cur, bool(body.get("kijavitva")),
+                                              ki=forras, highlight=gs.get("highlight_uncertain", True))["kijavitva"]
+    return res
+
+
 def _retry(message_id: str) -> bool:
     if not STATS.db or not re.fullmatch(r"[\w-]+", message_id or ""):
         return False
@@ -239,15 +284,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/limits":
                 return self._send(200, usage_limits.fetch(force=q.get("force") == "1" and not viewer))
             if u.path == "/api/calls":
-                return self._send(200, STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
-                                                   q.get("filter", ""), q.get("q", "")))
+                rows = _marks(STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
+                                          q.get("filter", ""), q.get("q", "")))
+                return self._send(200, rows)
             if u.path == "/api/orders":
-                sync = _sheet_sync()
-                if sync and q.get("source") != "local":
-                    return self._send(200, sync.orders(STATS, q.get("since", ""), q.get("filter", ""), q.get("q", ""),
-                                                       force=q.get("force") == "1"))
-                return self._send(200, {"source": "local", "rows": STATS.orders(
-                    q.get("since", ""), q.get("filter", ""), q.get("q", ""), int(q.get("limit", 500)))})
+                return self._send(200, _orders(_sheet_sync(), q))
             if u.path == "/api/eval":
                 from . import evaluation
                 return self._send(200, evaluation.aggregate(STATS, _ROOT, q.get("tipus", "nap"), q.get("kulcs", "")))
@@ -268,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = STATS.call(q.get("id", ""))
                 if c:
                     c["has_audio"] = _audio_path(c["message_id"]) is not None
+                    _marks([c])
                 return self._send(200 if c else 404, c or {"error": "nincs ilyen hívás"})
             if u.path == "/api/log":
                 return self._send(200, list(STATS.logbuf.lines))
@@ -318,10 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             if STATS.mode != "agent":
                 return self._send(409, {"error": "A feldolgozó program most nem fut, a javítás nem menthető."})
             try:
-                body = _read_json(self)
-                from . import edits
-                res = edits.apply(_ROOT, STATS, _sheet_sync(), body.get("message_id") or "", body.get("sheet_row"),
-                                  body.get("changes") or {}, body.get("old") or {}, forras="ugyfel")
+                res = _edit(_read_json(self), "ugyfel")
             except Exception as e:  # noqa: BLE001
                 log.warning("Adatjavítás (ügyfél) nem sikerült: %s", e)
                 return self._send(400, {"error": str(e)[:300]})
@@ -352,10 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             STATS.poll_now.set()
         elif u.path == "/api/edit":
             try:
-                body = _read_json(self)
-                from . import edits
-                res = edits.apply(_ROOT, STATS, _sheet_sync(), body.get("message_id") or "", body.get("sheet_row"),
-                                  body.get("changes") or {}, body.get("old") or {})
+                res = _edit(_read_json(self), "felulet")
             except Exception as e:  # noqa: BLE001
                 log.warning("Adatjavítás nem sikerült: %s", e)
                 return self._send(400, {"error": str(e)[:300]})
