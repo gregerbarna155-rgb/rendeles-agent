@@ -1,6 +1,7 @@
 # PyInstaller build leírás. Futtatás a projekt gyökeréből:  pyinstaller packaging\RendelesAgent.spec
 # Eredmény: dist\RendelesAgent\ mappa két programmal (Python nem kell):
-#   RendelesAgent.exe    - a háttérben futó rögzítő (Feladatütemező indítja)
+#   RendelesAgentHatter.exe - a háttérben, ablak nélkül futó rögzítő (Feladatütemező indítja)
+#   RendelesAgent.exe    - ugyanez konzolos változatban (--check, --nevteszt, --atiras, kézi futtatás)
 #   RendelesAgentUI.exe  - a kezelőfelület saját ablakban + ikon az óra mellett
 from PyInstaller.utils.hooks import collect_all
 
@@ -19,6 +20,10 @@ a = Analysis(["../run_agent.py"], pathex=[".."], datas=datas, binaries=binaries,
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="RendelesAgent",
           console=True, icon="rendeles.ico")
+# Ugyanez ablak nélkül: ezt indítja a Feladatütemező, így nincs bezárható konzolablak (vezérlés: tálcaikon).
+# A konzolos RendelesAgent.exe marad a --check / --nevteszt / --atiras parancsokhoz.
+wexe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="RendelesAgentHatter",
+           console=False, icon="rendeles.ico")
 
 # Kezelőfelület: saját ablak (Microsoft Edge WebView2) + óra melletti ikon
 udatas, ubin, uhid = [("../VERSION", "."), ("../agent/dashboard.html", "agent"), ("rendeles.ico", ".")], [], []
@@ -37,4 +42,4 @@ upyz = PYZ(ua.pure)
 uexe = EXE(upyz, ua.scripts, [], exclude_binaries=True, name="RendelesAgentUI",
            console=False, icon="rendeles.ico")
 
-coll = COLLECT(exe, a.binaries, a.datas, uexe, ua.binaries, ua.datas, name="RendelesAgent")
+coll = COLLECT(exe, wexe, a.binaries, a.datas, uexe, ua.binaries, ua.datas, name="RendelesAgent")

@@ -51,13 +51,14 @@ Name: "{autoprograms}\Rendelésrögzítő\Naplók"; Filename: "{app}\logs"
 [Run]
 ; Automatikus indítás bejelentkezéskor, a háttérben (Feladatütemező). Előtte leállítja a futó példányt.
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Futó példány leállítása..."
-Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""RendelesAgent"" /SC ONLOGON /RL LIMITED /TR ""\""{app}\RendelesAgent.exe\"""""; Flags: runhidden; StatusMsg: "Automatikus indítás beállítása..."
+Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""RendelesAgent"" /SC ONLOGON /RL LIMITED /TR ""\""{app}\RendelesAgentHatter.exe\"""""; Flags: runhidden; StatusMsg: "Automatikus indítás beállítása..."
 Filename: "schtasks.exe"; Parameters: "/Run /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Agent indítása..."
 Filename: "{app}\RendelesAgentUI.exe"; WorkingDir: "{app}"; Description: "Rendelésrögzítő megnyitása"; Flags: postinstall nowait skipifsilent
 Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""; Description: "Beállítások megnyitása most"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM RendelesAgentUI.exe"; Flags: runhidden; RunOnceId: "KillUI"
+Filename: "taskkill.exe"; Parameters: "/F /IM RendelesAgentHatter.exe"; Flags: runhidden; RunOnceId: "KillAgentW"
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; RunOnceId: "EndTask"
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""RendelesAgent"""; Flags: runhidden; RunOnceId: "DelTask"
 
@@ -67,6 +68,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var R: Integer;
 begin
   Exec('taskkill.exe', '/F /IM RendelesAgentUI.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec('taskkill.exe', '/F /IM RendelesAgentHatter.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec('taskkill.exe', '/F /IM RendelesAgent.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
   Exec('schtasks.exe', '/End /TN "RendelesAgent"', '', SW_HIDE, ewWaitUntilTerminated, R);
   Result := '';
 end;

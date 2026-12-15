@@ -120,7 +120,9 @@ Fontos: a gép **ne menjen alvó módba** (Gépház → Rendszer → Energiagazd
 Megnyitás: asztali **Rendelésrögzítő** ikon, vagy Start menü > Rendelésrögzítő (0.6.6-tól saját ablakban,
 böngésző nélkül; RendelesAgentUI.exe). Bejelentkezéskor egy ikon jelenik meg az óra mellett: kattintásra
 megnyílik az ablak, jobb gombbal Szünet / Folytatás / Ellenőrzés most / Kilépés. Az ablak bezárása csak
-elrejti; a rögzítés a háttérben (RendelesAgent.exe) mindig tovább fut. A felület adatai a
+elrejti; a rögzítés a háttérben mindig tovább fut. 0.6.20-tól a háttérben futó rögzítő ablak nélküli
+(RendelesAgentHatter.exe, a Feladatütemező indítja), így nincs véletlenül bezárható fekete ablak; egyszerre
+csak egy példány futhat. A konzolos RendelesAgent.exe a --check / --nevteszt / --atiras parancsokhoz maradt. A felület adatai a
 http://localhost:8765 címről jönnek (csak ezen a gépen érhető el). A saját ablakhoz a Windowsba épített
 Microsoft Edge WebView2 kell; ha hiányzik, a böngészőben nyílik meg.
 

@@ -668,6 +668,26 @@ def _remember_row(cfg, row):
         log.debug("Sor mentése a felülethez sikertelen: %s", e)
 
 
+_instance_sock = None
+
+
+def _single_instance(port: int = 8767) -> bool:
+    """Egyszerre csak egy feldolgozó fusson (különben ugyanazt a levelet kétszer írná be)."""
+    global _instance_sock
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(1)
+    except OSError:
+        s.close()
+        return False
+    _instance_sock = s
+    return True
+
+
 def _iso_date(d: str) -> str:
     try:
         from email.utils import parsedate_to_datetime
@@ -848,10 +868,13 @@ def main():
         return selftest(make_extractor(cfg["extraction"]))
     if args.check:
         ok = run_check(cfg)
-        if getattr(sys, "frozen", False):
+        if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
             input("\nNyomj Entert a bezáráshoz...")
         sys.exit(0 if ok else 1)
 
+    if not _single_instance():
+        log.error("A Rendelésrögzítő már fut ezen a gépen (háttérben vagy egy másik ablakban); ez a példány kilép.")
+        return
     signal.signal(signal.SIGINT, _handle_stop)
     signal.signal(signal.SIGTERM, _handle_stop)
     STATS.version = app_version()
