@@ -84,11 +84,11 @@ class Stats:
         self.next_poll = None
         self.queue = 0
         self.matches = 0
-        self.current = None
+        self._live = {}  # párhuzamos feldolgozás: üzenetazonosító -> {"call": rekord, "cur": élő állapot}
+        self._tl = threading.local()  # melyik hívás tartozik az adott szálhoz
         self.device = ""
         self.cfg = {}
         self.logbuf = LogBuffer()
-        self._call = None  # aktuális hívás gyűjtője
         self.pending = []  # sorban váró levelek (legrégebbi elöl): dict(id, subject, sender, date, attempts)
         self.skipped = deque(maxlen=200)  # kihagyott levelek (nem ránk tartozik / már a táblázatban)
         self._meta = {}  # Gmail fejlécek gyorsítótára (azonosító -> tárgy, feladó, dátum)
@@ -120,15 +120,50 @@ class Stats:
                             list(rec.values()))
             self.db.commit()
 
-    # ---------- egy hívás életciklusa ----------
+    # ---------- egy hívás életciklusa (szálanként) ----------
+    def _slot(self):
+        return self._live.get(getattr(self._tl, "mid", None))
+
+    @property
+    def _call(self):
+        d = self._slot()
+        return d["call"] if d else None
+
+    @property
+    def current(self):
+        """Az ehhez a szálhoz tartozó hívás élő állapota (a felületnek: currents())."""
+        d = self._slot()
+        return d["cur"] if d else None
+
+    def bind(self, fn):
+        """fn-t úgy csomagolja, hogy egy másik szálban is ehhez a híváshoz számoljon (pl. párhuzamos MI-kérés)."""
+        mid = getattr(self._tl, "mid", None)
+
+        def run(*a, **k):
+            old = getattr(self._tl, "mid", None)
+            self._tl.mid = mid
+            try:
+                return fn(*a, **k)
+            finally:
+                self._tl.mid = old
+        return run
+
+    def note(self, text):
+        c = self.current
+        if c is not None:
+            c["note"] = text or None
+
     def call_start(self, message_id, subject, email_name=""):
-        self._call = {"message_id": message_id, "subject": subject, "email_name": email_name,
+        call = {"message_id": message_id, "subject": subject, "email_name": email_name,
                       "started_at": _now(), "result": "folyamatban", "in_tokens": 0, "out_tokens": 0,
                       "cache_read": 0, "cache_write": 0, "cost_usd": 0.0, "claude_calls": 0, "error": None}
-        self.current = {"message_id": message_id, "subject": subject, "name": email_name,
-                        "started": time.time(), "step": None, "step_started": None, "done": {},
-                        "progress": None, "audio_seconds": None}
-        self._save(self._call)
+        cur = {"message_id": message_id, "subject": subject, "name": email_name,
+               "started": time.time(), "step": None, "step_started": None, "done": {},
+               "progress": None, "audio_seconds": None, "note": None}
+        with self._lock:
+            self._live[message_id] = {"call": call, "cur": cur}
+        self._tl.mid = message_id
+        self._save(call)
 
     def step(self, key):
         c = self.current
@@ -139,7 +174,7 @@ class Stats:
             c["done"][c["step"]] = round(now - c["step_started"], 1)
             if self._call is not None:
                 self._call["t_" + c["step"]] = c["done"][c["step"]]
-        c["step"], c["step_started"], c["progress"] = key, now, None
+        c["step"], c["step_started"], c["progress"], c["note"] = key, now, None, None
 
     def progress(self, frac, audio_seconds=None):
         if self.current:
@@ -162,6 +197,11 @@ class Stats:
         c = self._call
         if c is None:
             return
+        with self._lock:
+            self._add(c, in_tok, out_tok, cache_read, cache_write, cost, model)
+
+    @staticmethod
+    def _add(c, in_tok, out_tok, cache_read, cache_write, cost, model):
         c["in_tokens"] += int(in_tok or 0)
         c["out_tokens"] += int(out_tok or 0)
         c["cache_read"] += int(cache_read or 0)
@@ -196,7 +236,9 @@ class Stats:
             except Exception:  # noqa: BLE001
                 pass
         self._save(c)
-        self._call, self.current = None, None
+        with self._lock:
+            self._live.pop(c["message_id"], None)
+        self._tl.mid = None
 
     # ---------- lekérdezések a felülethez ----------
     def _q(self, sql, args=()):
@@ -349,7 +391,7 @@ class Stats:
         items = []
         for n, mid in enumerate(ids):
             m = self._meta.get(mid)
-            if m is None and meta_fn and n < 150:  # nagy hátraléknál csak az első 150 fejlécét kéri le körönként
+            if meta_fn and (m is None or not m.get("subject")) and n < 2000:  # nagy hátraléknál csak az első 150 fejlécét kéri le körönként
                 try:
                     m = meta_fn(mid) or {}
                 except Exception:  # noqa: BLE001
@@ -386,23 +428,28 @@ class Stats:
         done = self._q("""SELECT message_id, subject, email_name, started_at, finished_at, result, statusz, vevo_nev,
                           t_total, error FROM calls WHERE result!='folyamatban' ORDER BY started_at DESC LIMIT ?""",
                        (int(done_limit),)) if self.db else []
-        return {"current": self.live()["current"], "pending": pend, "done": done, "skipped": list(self.skipped)[:100],
+        curs = self.currents()
+        return {"current": curs[0] if curs else None, "currents": curs, "pending": pend, "done": done, "skipped": list(self.skipped)[:100],
                 "paused": self.paused, "next_poll": self.next_poll, "last_poll": self.last_poll,
                 "matches": self.matches, "now": time.time()}
 
-    def live(self):
-        cur = None
-        if self.current:
-            c = dict(self.current)
-            now = time.time()
+    def currents(self):
+        now = time.time()
+        with self._lock:
+            items = [dict(d["cur"]) for d in self._live.values()]
+        for c in items:
             c["elapsed"] = round(now - c["started"], 1)
             c["step_elapsed"] = round(now - c["step_started"], 1) if c.get("step_started") else None
-            cur = c
+        return sorted(items, key=lambda c: c["started"])
+
+    def live(self):
+        curs = self.currents()
+        cur = curs[0] if curs else None
         return {
             "version": self.version, "mode": self.mode, "uptime": round(time.time() - self.started_at),
             "paused": self.paused, "last_poll": self.last_poll, "last_poll_ok": self.last_poll_ok,
             "last_poll_error": self.last_poll_error, "next_poll": self.next_poll, "queue": self.queue,
-            "matches": self.matches, "current": cur, "device": self.device,
+            "matches": self.matches, "current": cur, "currents": curs, "device": self.device,
             "steps": STEPS, "now": time.time(),
         }
 

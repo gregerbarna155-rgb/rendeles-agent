@@ -17,6 +17,7 @@ gmail:
   # Ennél korábbi leveleket soha nem dolgoz fel (ÉÉÉÉ/HH/NN). Élesítéskor állítsd az indulás napjára.
   start_date: ''
   # Pontos tárgyellenőrzés (a tárgynak ezzel kell kezdődnie; "Fwd:" előtag megengedett).
+  priority_regex: 'ádám\s+hanggal'   # ezek a levelek előre kerülnek a sorban
   subject_regex: '^\s*(fwd?:\s*)?új\s*-\s*ádám\s+hanggal\s*-\s*sikeres\s+értékesítés'
   poll_interval_seconds: 300
   # Feldolgozás után ezt a címkét teszi a levélre (üres = nem címkéz).
@@ -188,6 +189,7 @@ runtime:
   # Ennyi nap után törli a megőrzött ellenőrző fájlokat és (keep_audio_files: true esetén) a hangfájlokat
   keep_days: 7
   log_dir: logs
+  workers: 3                 # ennyi hívás fut párhuzamosan (az átírás a GPU-n egymás után, a Claude párhuzamosan)
   max_attempts: 3            # ennyi sikertelen próba után nem próbálja újra a levelet
 
 dashboard:

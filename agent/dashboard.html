@@ -420,7 +420,7 @@ function render(){
   else if(L.last_poll_ok===false) setState("stop","Hiba a legutóbbi körben");
   else setState("run","Fut");
   $("#ver").textContent = L.version ? "v"+L.version : "";
-  $("#navQ").textContent = (L.queue||0) + (L.current?1:0) ? String((L.queue||0) + (L.current?1:0)) : "";
+  { const n=(L.queue||0)+((L.currents||[]).length); $("#navQ").textContent = n ? String(n) : ""; }
   $("#uptime").textContent = L.mode==="agent" ? "Fut "+longDur(L.uptime)+" óta" : "";
   const V=!!L.viewer;
   $("#viewerNote").style.display = V?"":"none";
@@ -433,10 +433,24 @@ function render(){
   if(view==="att"){ renderNow(); renderLimits(); renderTiles(); renderChart(); renderSys(); if(offset===0) loadRows(false); }
 }
 
+function stepsHtml(c, steps){
+  return steps.map(([k,label])=>{
+    const done = c.done[k]!=null, act = c.step===k;
+    let t = done ? dur(c.done[k]) : act ? dur(c.step_elapsed) : "";
+    let bar = "";
+    if(act && c.progress!=null){ bar = `<div class="bar" style="width:${(c.progress*100).toFixed(0)}%"></div>`; t += ` · ${(c.progress*100).toFixed(0)}%`; }
+    return `<div class="step ${done?"done":act?"act":""}"><b>${label}</b><span class="t">${t||"&nbsp;"}</span>${bar}</div>`;
+  }).join(""); }
+function callBlock(c, steps){
+  const subj = shortSubj(c.subject);
+  return `<div class="now-name">${esc(c.name||"Ismeretlen ügyfél")}</div>
+    <div class="muted small">${esc(subj)}</div>
+    <div class="steps">${stepsHtml(c, steps)}</div>
+    <div class="muted small">Eltelt ${dur(c.elapsed)}${c.audio_seconds?` · a felvétel ${dur(c.audio_seconds)} hosszú`:""}${c.note?` · <b style="color:var(--warn)">${esc(c.note)}</b>`:""}</div>`; }
 function renderNow(){
-  const L=S.live, c=L.current;
-  $("#queueInfo").textContent = L.queue ? `${L.queue} hívás vár sorra` : "";
-  if(!c){
+  const L=S.live, cs=L.currents||(L.current?[L.current]:[]);
+  $("#queueInfo").textContent = [cs.length>1?`${cs.length} levél párhuzamosan`:"", L.queue?`${L.queue} vár sorra`:""].filter(Boolean).join(" · ");
+  if(!cs.length){
     let next = "";
     if(L.mode!=="agent") next = "A feldolgozó most nem fut.";
     else if(L.paused) next = "Szüneteltetve. A „Folytatás” gombbal indul újra.";
@@ -447,18 +461,7 @@ function renderNow(){
       <div class="muted">${next}</div><div class="muted small" style="margin-top:2px">${last}</div>`;
     return;
   }
-  const steps = L.steps.map(([k,label])=>{
-    const done = c.done[k]!=null, act = c.step===k;
-    let t = done ? dur(c.done[k]) : act ? dur(c.step_elapsed) : "";
-    let bar = "";
-    if(act && c.progress!=null){ bar = `<div class="bar" style="width:${(c.progress*100).toFixed(0)}%"></div>`; t += ` · ${(c.progress*100).toFixed(0)}%`; }
-    return `<div class="step ${done?"done":act?"act":""}"><b>${label}</b><span class="t">${t||"&nbsp;"}</span>${bar}</div>`;
-  }).join("");
-  const subj = (c.subject||"").replace(/^ÚJ - ÁDÁM HANGGAL - Sikeres értékesítés - bejövő vonalon - /,"");
-  $("#nowBody").innerHTML = `<div class="now-name">${esc(c.name||"Ismeretlen ügyfél")}</div>
-    <div class="muted small">${esc(subj)}</div>
-    <div class="steps">${steps}</div>
-    <div class="muted small">Eltelt ${dur(c.elapsed)}${c.audio_seconds?` · a felvétel ${dur(c.audio_seconds)} hosszú`:""}</div>`;
+  $("#nowBody").innerHTML = cs.map(c=>callBlock(c, L.steps)).join('<div style="border-top:1px solid var(--line2);margin:16px 0"></div>');
 }
 
 function renderLimits(){
@@ -811,16 +814,15 @@ function shortSubj(t){ return String(t||"").replace(/^ÚJ - ÁDÁM HANGGAL - Sik
 function sender(t){ t=String(t||""); const m=t.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>/); return m?m[1]:t; }
 let MKEY="";
 async function loadMails(){
-  const j=await getJ("/api/mails"); const key=JSON.stringify([j.pending.map(p=>p.id),j.done.map(d=>[d.message_id,d.result]),j.skipped.length,j.current&&[j.current.message_id,j.current.step,Math.round((j.current.progress||0)*20)]]);
+  const j=await getJ("/api/mails"); const key=JSON.stringify([j.pending.map(p=>p.id),j.done.map(d=>[d.message_id,d.result]),j.skipped.length,(j.currents||[]).map(c=>[c.message_id,c.step,c.note,Math.round((c.progress||0)*20),Math.round(c.elapsed/5)])]);
   if(j.next_poll){ const s=j.next_poll-(Date.now()/1000-serverSkew); $("#mnext").textContent = j.paused?"Szüneteltetve":(s>1?`Következő Gmail-ellenőrzés ${dur(s)} múlva`:"Gmail ellenőrzése…"); }
   if(key===MKEY) return; MKEY=key;
   const today=(new Date()).toISOString().slice(0,10);
   const doneToday=j.done.filter(d=>(d.started_at||"").slice(0,10)===today);
-  $("#mstats").innerHTML = kpi(j.current?"1":"0","Feldolgozás alatt","&nbsp;") + kpi(nf.format(j.pending.length),"Sorban vár", j.pending.length&&S?.summary?.ma?.avg_total?`kb. ${longDur(j.pending.length*S.summary.ma.avg_total)} alatt végez`:"&nbsp;", j.pending.length?"warn":"") +
+  $("#mstats").innerHTML = kpi(String((j.currents||[]).length),"Feldolgozás alatt","párhuzamosan") + kpi(nf.format(j.pending.length),"Sorban vár", j.pending.length&&S?.summary?.ma?.avg_total?`kb. ${longDur(j.pending.length*S.summary.ma.avg_total)} alatt végez`:"&nbsp;", j.pending.length?"warn":"") +
     kpi(nf.format(doneToday.length),"Ma kész", `${doneToday.filter(d=>d.result==="hiba").length} hibás`) + kpi(nf.format(j.skipped.length),"Kihagyva","indulás óta") + kpi(nf.format(j.matches||0),"Illeszkedő levél","a Gmail-keresés szerint");
-  const c=j.current;
-  $("#mcur").innerHTML = c ? `<div class="now-name">${esc(c.name||"Ismeretlen ügyfél")}</div><div class="muted small">${esc(shortSubj(c.subject))}</div>
-      <div class="muted small" style="margin-top:6px">Lépés: <b>${esc((S?.live?.steps||[]).find(x=>x[0]===c.step)?.[1]||"indul")}</b>${c.progress!=null?` · ${Math.round(c.progress*100)}%`:""} · eltelt ${dur(c.elapsed)}</div>`
+  const cs=j.currents||(j.current?[j.current]:[]);
+  $("#mcur").innerHTML = cs.length ? cs.map(c=>callBlock(c, S?.live?.steps||[])).join('<div style="border-top:1px solid var(--line2);margin:16px 0"></div>')
     : `<span class="muted">Most nincs folyamatban levél.</span>`;
   $("#mpcount").textContent = j.pending.length ? ` · ${j.pending.length} levél` : "";
   $("#mpend").innerHTML = j.pending.map((p,i)=>`<tr><td class="n">${i+1}.</td><td class="num" style="white-space:nowrap">${hhmm(p.date)||'<span class="muted">–</span>'}</td>
@@ -859,7 +861,7 @@ $("#btnLimits").onclick = async()=>{ S.limits=await getJ("/api/limits?force=1");
 $("#logBox").ontoggle = loadLog;
 
 refresh(); window._ri=setInterval(refresh, 2000); setInterval(loadLog, 3000);
-setInterval(()=>{ if(S && !S.live.current && view==="att") renderNow(); }, 1000);
+setInterval(()=>{ if(S && view==="att") renderNow(); }, 1000);
 </script>
 </body>
 </html>
