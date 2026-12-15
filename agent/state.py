@@ -52,3 +52,14 @@ class StateStore:
     def attempts(self, message_id) -> int:
         row = self.conn.execute("SELECT attempts FROM processed WHERE message_id=?", (message_id,)).fetchone()
         return row[0] if row else 0
+
+    def recent_error(self, message_id, minutes: float) -> bool:
+        """Nemrég (N percen belül) hibázott-e: ilyenkor egy ideig nem próbáljuk újra (pl. még nincs kész a felvétel)."""
+        row = self.conn.execute("SELECT status, updated_at FROM processed WHERE message_id=?",
+                                (message_id,)).fetchone()
+        if not row or row[0] != "error" or not row[1]:
+            return False
+        try:
+            return (datetime.now() - datetime.fromisoformat(row[1])).total_seconds() < minutes * 60
+        except ValueError:
+            return False
