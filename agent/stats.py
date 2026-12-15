@@ -42,6 +42,8 @@ CALL_COLS = {
     "cost_usd": "REAL", "claude_calls": "INTEGER", "model": "TEXT",
     "error": "TEXT", "audio_file": "TEXT", "review_file": "TEXT", "hang_url": "TEXT",
     "transcript": "TEXT", "data_json": "TEXT",
+    "row_json": "TEXT",  # a táblázatba írt teljes sor (oszlopnév -> érték)
+    "telefon": "TEXT",
 }
 
 
@@ -251,6 +253,75 @@ class Stats:
                 t_total, t_atiras, t_kinyeres, in_tokens, out_tokens, cost_usd, error, device
                 FROM calls WHERE {' AND '.join(where)} ORDER BY started_at DESC LIMIT ? OFFSET ?""", args)
 
+    def orders(self, since="", filt="", search="", limit=500):
+        """A Rendelések nézethez: minden sikeresen feldolgozott hívás a táblázatba írt teljes sorával."""
+        where, args = ["result='ok'"], []
+        if since:
+            where.append("started_at >= ?")
+            args.append(since)
+        if filt == "ellenorizendo":
+            where.append("flagged=1")
+        elif filt:
+            where.append("statusz=?")
+            args.append(filt)
+        if search:
+            where.append("(vevo_nev LIKE ? OR email_name LIKE ? OR telepules LIKE ? OR cim LIKE ? OR telefon LIKE ? "
+                         "OR iranyitoszam LIKE ? OR termek LIKE ? OR row_json LIKE ?)")
+            args += [f"%{search}%"] * 8
+        args.append(int(limit))
+        rows = self._q(f"""SELECT message_id, started_at, statusz, vevo_nev, email_name, iranyitoszam, telepules, cim,
+                telefon, termek, ar, flagged, bizonytalan, megjegyzes, audio_seconds, row_json, data_json, hang_url
+                FROM calls WHERE {' AND '.join(where)} ORDER BY started_at DESC LIMIT ?""", args)
+        for r in rows:
+            for k in ("row_json", "data_json"):
+                try:
+                    r[k[:-5]] = json.loads(r.pop(k) or "{}")
+                except Exception:  # noqa: BLE001
+                    r[k[:-5]] = {}
+            d = r.pop("data")
+            r["dontes"] = {k: d.get(k) for k in ("operator_kerdes", "ugyfel_valasza", "valasz_idopont",
+                                                 "valasz_jelentese")}
+            r["masodik"] = (d.get("_ellenorzes") or {}).get("dontes")
+        self._attach_history(rows)
+        return rows
+
+    @staticmethod
+    def customer_key(telefon, nev, irsz):
+        digits = "".join(ch for ch in str(telefon or "") if ch.isdigit())
+        if len(digits) >= 8:
+            return "t" + digits[-9:]
+        n = " ".join(str(nev or "").lower().split())
+        return ("n" + n + "|" + str(irsz or "")) if n and n != "nem rendelte meg!" else ""
+
+    @staticmethod
+    def price_num(v):
+        digits = "".join(ch for ch in str(v or "").split(",")[0] if ch.isdigit())
+        return int(digits) if digits else 0
+
+    def _attach_history(self, rows):
+        """Ügyfél-előzmény (ugyanaz a telefonszám, vagy név + irányítószám): korábbi hívások, rendelések, összeg."""
+        if not rows:
+            return
+        allr = self._q("""SELECT message_id, started_at, statusz, termek, ar, telefon, vevo_nev, iranyitoszam
+                          FROM calls WHERE result='ok' ORDER BY started_at DESC""")
+        by = {}
+        for a in allr:
+            k = self.customer_key(a["telefon"], a["vevo_nev"], a["iranyitoszam"])
+            if k:
+                by.setdefault(k, []).append(a)
+        for r in rows:
+            k = self.customer_key(r.get("telefon"), r.get("vevo_nev"), r.get("iranyitoszam"))
+            r["ugyfel_kulcs"] = k
+            hist = by.get(k, []) if k else []
+            kerte = [h for h in hist if h["statusz"] == "Kérte"]
+            r["elozmeny"] = {
+                "hivasok": len(hist), "rendelesek": len(kerte),
+                "osszeg": sum(self.price_num(h["ar"]) for h in kerte),
+                "elso": hist[-1]["started_at"] if hist else None,
+                "lista": [{"id": h["message_id"], "datum": h["started_at"], "statusz": h["statusz"],
+                           "termek": h["termek"], "ar": h["ar"]} for h in hist[:12]],
+            }
+
     def call(self, message_id):
         r = self._q("SELECT * FROM calls WHERE message_id=?", (message_id,))
         return r[0] if r else None
@@ -261,7 +332,7 @@ class Stats:
             return
         limit = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
         with self._lock:
-            self.db.execute("UPDATE calls SET transcript=NULL, data_json=NULL WHERE started_at < ? "
+            self.db.execute("UPDATE calls SET transcript=NULL WHERE started_at < ? "
                             "AND transcript IS NOT NULL", (limit,))
             # félbemaradt (program leállt közben) sorok
             self.db.execute("UPDATE calls SET result='hiba', error='A program leállt feldolgozás közben' "

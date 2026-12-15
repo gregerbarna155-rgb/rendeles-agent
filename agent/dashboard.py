@@ -133,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/calls":
                 return self._send(200, STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
                                                    q.get("filter", ""), q.get("q", "")))
+            if u.path == "/api/orders":
+                return self._send(200, STATS.orders(q.get("since", ""), q.get("filter", ""), q.get("q", ""),
+                                                    int(q.get("limit", 500))))
             if u.path == "/api/call":
                 c = STATS.call(q.get("id", ""))
                 if c:

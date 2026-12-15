@@ -133,6 +133,11 @@ Mit mutat:
 - Gombok: **Szünet / Folytatás**, **Ellenőrzés most**, hibás hívásnál **Újrapróbálás**.
 - **Rendszer**: GPU/CPU, modellek, a Gmail-engedély lejárata (tesztüzemben 7 naponként), tárhely.
 
+**Rendelések fül** (0.6.5-től): minden ügyfél egy kártyán a táblázat összes adatával (státusz, név, telefon,
+cím, termék, ár, döntő válasz, ellenőrizendő), szűrés napra és státuszra, kereső, másolás gombok, letöltés
+Excelben megnyitható fájlba, statisztikák (rendelések értéke, átlag, top termékek) és ügyfél-előzmény
+(azonos telefonszám alapján: hányszor hívták, mit rendelt). Ez helyi adatból dolgozik, nem használ Claude-ot.
+
 Beállítások a config.yaml `dashboard:` részében (port, árfolyam). Ha az agent nem fut, az ikon a korábbi
 adatokat akkor is megmutatja (csak megtekintés).
 

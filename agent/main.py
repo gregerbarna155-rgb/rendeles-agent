@@ -386,7 +386,9 @@ class Pipeline:
             flag = apply_validation(self.cfg, data, pe.text)
             data.pop("_atirat", None)
             STATS.step("iras")
-            self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
+            row = build_row(self.cfg, pe, data, link, transcript)
+            self.sink.append(row, highlight=flag)
+            _remember_row(self.cfg, row)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
             save_review_file(self.cfg, pe, transcript, data)
             return data, flag, transcript
@@ -429,6 +431,17 @@ class Pipeline:
                 if self.state.attempts(mid) >= max_att:
                     log.error("Feladva %d próba után: %s", max_att, pe.subject)
                     self.gmail.add_label(mid, g.get("error_label"))
+
+
+def _remember_row(cfg, row):
+    """A táblázatba írt sort helyben is megjegyzi a kezelőfelület Rendelések nézetéhez (nincs plusz MI-hívás)."""
+    try:
+        import json
+        rec = {h: (v if isinstance(v, (bool, int, float)) else str(v)) for h, v in zip(headers_for(cfg), row)}
+        tel = next((str(v) for h, v in rec.items() if "telefon" in h.lower()), "")
+        STATS.set(row_json=json.dumps(rec, ensure_ascii=False), telefon=tel)
+    except Exception as e:  # noqa: BLE001
+        log.debug("Sor mentése a felülethez sikertelen: %s", e)
 
 
 def _email_name(text: str) -> str:
