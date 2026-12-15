@@ -116,6 +116,13 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     return ctx
 
 
+def _second_check_result(cfg, ex, transcript: str):
+    """A második ellenőrzés eredménye (vagy None, ha ki van kapcsolva)."""
+    tmp = {}
+    run_second_check(cfg, ex, transcript, tmp)
+    return tmp.get("_ellenorzes")
+
+
 def run_second_check(cfg, ex, transcript: str, data: dict):
     """Második, független MI-ellenőrzés csak az átiratból: kérte-e az ügyfél a terméket."""
     if not (cfg.get("extraction") or {}).get("second_check", True) or not hasattr(ex, "verify"):
@@ -430,8 +437,14 @@ def cleanup_old_files(cfg):
 
 class Pipeline:
     def __init__(self, cfg, gmail, transcriber, extractor, sink, state):
+        import threading
         self.cfg, self.gmail, self.tr, self.ex, self.sink, self.state = (
             cfg, gmail, transcriber, extractor, sink, state)
+        # Párhuzamos feldolgozás (runtime.workers): a GPU-s átírás egyszerre csak egy, a Claude-hívások
+        # párhuzamosan futnak. A Gmail- és a táblázat-kliens nem szálbiztos, ezért zárral.
+        self._tr_lock = threading.Lock()
+        self._gmail_lock = threading.Lock()
+        self._sink_lock = threading.Lock()
 
     def process(self, pe: ParsedEmail):
         acfg = self.cfg["audio"]
@@ -444,57 +457,101 @@ class Pipeline:
         elif acfg.get("use_attachments", True) and pe.audio_attachments:
             att = pe.audio_attachments[0]
             log.info("Hang csatolmány: %s", att.filename)
-            path = audio.save_bytes(self.gmail.get_attachment(pe.message_id, att.attachment_id),
-                                    pe.message_id, att.filename, acfg["download_dir"])
+            with self._gmail_lock:
+                blob = self.gmail.get_attachment(pe.message_id, att.attachment_id)
+            path = audio.save_bytes(blob, pe.message_id, att.filename, acfg["download_dir"])
         else:
             raise RuntimeError(f"Nem találtam hangfájlt a levélben. Linkek: {pe.links[:10]}")
         try:
-            transcript = self.tr.transcribe(path, hint=pe.subject, email_text=pe.text)
+            with self._tr_lock:
+                transcript = self.tr.transcribe(path, hint=pe.subject, email_text=pe.text)
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
-            data = self.ex.extract(transcript, pe.text, pe.subject)
-            run_second_check(self.cfg, self.ex, transcript, data)
+            # A kinyerés és a független második ellenőrzés egymástól független: párhuzamosan futnak.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as px:
+                f_data = px.submit(self.ex.extract, transcript, pe.text, pe.subject)
+                f_chk = px.submit(_second_check_result, self.cfg, self.ex, transcript)
+                data = f_data.result()
+                chk = f_chk.result()
+            if chk is not None:
+                data["_ellenorzes"] = chk
             run_refine(self.cfg, self.ex, transcript, pe.text, data)
             data["_atirat"] = transcript
             flag = apply_validation(self.cfg, data, pe.text)
             data.pop("_atirat", None)
-            self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
+            with self._sink_lock:
+                self.sink.append(build_row(self.cfg, pe, data, link, transcript), highlight=flag)
             log.info("Rögzítve: %s | %s", data.get("vevo_nev", "?"), pe.subject)
             save_review_file(self.cfg, pe, transcript, data)
         finally:
             if not acfg.get("keep_audio_files", False):
                 Path(path).unlink(missing_ok=True)
 
+    def _handle(self, mid: str, pe: ParsedEmail):
+        g = self.cfg["gmail"]
+        max_att = self.cfg["runtime"].get("max_attempts", 3)
+        try:
+            self.process(pe)
+            self.state.mark_ok(mid, pe.subject)
+            with self._gmail_lock:
+                self.gmail.add_label(mid, g.get("processed_label"))
+        except Exception as e:
+            log.exception("Hiba a levél feldolgozásakor (%s, %s): %s", mid, pe.subject, e)
+            self.state.mark_error(mid, pe.subject, e)
+            if self.state.attempts(mid) >= max_att:
+                log.error("Feladva %d próba után: %s", max_att, pe.subject)
+                with self._gmail_lock:
+                    self.gmail.add_label(mid, g.get("error_label"))
+
     def run_once(self):
+        from concurrent.futures import ThreadPoolExecutor
         g = self.cfg["gmail"]
         max_att = self.cfg["runtime"].get("max_attempts", 3)
         subj_rx = re.compile(g["subject_regex"], re.I) if g.get("subject_regex") else None
+        prio_rx = re.compile(g["priority_regex"], re.I) if g.get("priority_regex") else None
         cleanup_old_files(self.cfg)
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
         if new:
             log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
+        todo = []
         for mid in reversed(new):  # legrégebbi először
             if _stop:
                 break
-            pe = parse_gmail_message(self.gmail.get(mid))
+            with self._gmail_lock:
+                pe = parse_gmail_message(self.gmail.get(mid))
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
                 continue
-            if hasattr(self.sink, "contains") and self.sink.contains(mid):
+            todo.append((mid, pe))
+        if prio_rx:  # pl. az ÁDÁM HANGGAL levelek előre (stabil rendezés: azon belül időrend)
+            todo.sort(key=lambda t: 0 if prio_rx.search(t[1].subject) else 1)
+        workers = max(1, int(self.cfg["runtime"].get("workers", 3)))
+        # Kis adagokban dolgozunk, hogy közben érkező (pl. ÁDÁM) levelek a következő körben előre kerüljenek.
+        batch = max(workers, int(self.cfg["runtime"].get("batch_size", workers * 4)))
+        rest = max(0, len(todo) - batch)
+        todo = todo[:batch]
+
+        def job(item):
+            mid, pe = item
+            if _stop:
+                return
+            with self._sink_lock:
+                done = hasattr(self.sink, "contains") and self.sink.contains(mid)
+            if done:
                 log.info("Már szerepel a táblázatban, kihagyom: %s", pe.subject)
                 self.state.mark_ok(mid, pe.subject)
-                continue
-            try:
-                self.process(pe)
-                self.state.mark_ok(mid, pe.subject)
-                self.gmail.add_label(mid, g.get("processed_label"))
-            except Exception as e:
-                log.exception("Hiba a levél feldolgozásakor (%s, %s): %s", mid, pe.subject, e)
-                self.state.mark_error(mid, pe.subject, e)
-                if self.state.attempts(mid) >= max_att:
-                    log.error("Feladva %d próba után: %s", max_att, pe.subject)
-                    self.gmail.add_label(mid, g.get("error_label"))
+                return
+            self._handle(mid, pe)
+
+        if workers == 1:
+            for item in todo:
+                job(item)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as px:
+                list(px.map(job, todo))
+        return rest
 
 
 def _handle_stop(*_):
@@ -655,8 +712,11 @@ def main():
     backoff = interval
     while not _stop:
         try:
-            pipe.run_once()
+            rest = pipe.run_once()
             backoff = interval
+            if rest and not args.once:  # van még várakozó levél: nincs szünet a körök között
+                log.info("Még %d levél vár, folytatom", rest)
+                continue
         except Exception as e:  # pl. nincs internet: vár és újrapróbál, nem áll le
             log.exception("Hiba a körben, %d mp múlva újra: %s", backoff, e)
             backoff = min(backoff * 2, 1800)
