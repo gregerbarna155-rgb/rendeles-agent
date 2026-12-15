@@ -144,6 +144,19 @@ Excelben megnyitható fájlba, statisztikák (rendelések értéke, átlag, top 
 kézzel beírt vagy javított sorok is látszanak; a helyi adatok (döntő válasz, hangfelvétel) a Gmail
 üzenetazonosító alapján kapcsolódnak hozzá. Claude-ot nem használ.
 
+**0.6.9-től** új, letisztultabb kinézet (bal oldali menü: Áttekintés, Rendelések, Vásárlók). A Rendelések
+fül táblázatos lista napokra bontva; egy sorra kattintva jobb oldalt nyílik meg minden adat.
+
+**Vásárlók fül** (0.6.9-től): ügyfelenként összesítve (azonos telefonszám, vagy név + irányítószám):
+hányszor hívták, hányszor rendelt, összesen mennyiért, mit rendelt, első/utolsó hívás, utolsó státusz.
+Fent: ügyfelek és vásárlók száma, többször rendelők, összes érték, átlag vásárlónként, legjobb vásárlók,
+hányszor rendeltek, települések. Szűrés (rendelt, többször rendelt, többször hívott, függő döntés, nem
+rendelt), rendezés az oszlopfejlécre kattintva, kereső, letöltés Excelbe. Szintén a táblázatból számol.
+
+**Élő nézet ügyfélnek** (előkészítve, alapból kikapcsolva): `dashboard.remote.enabled: true` mellett a
+felület kívülről csak felhasználónévvel és jelszóval nyílik meg, és ott csak megtekinthető (nincs
+Szünet/Ellenőrzés/Újrapróbálás, nincs napló). Az internetes elérés (alagút) még nincs beállítva.
+
 Beállítások a config.yaml `dashboard:` részében (port, árfolyam). Ha az agent nem fut, az ikon a korábbi
 adatokat akkor is megmutatja (csak megtekintés).
 

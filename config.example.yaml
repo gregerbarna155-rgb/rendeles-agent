@@ -189,3 +189,8 @@ dashboard:
   usd_huf: 330               # árfolyam a költség forintos becsléséhez
   orders_from_sheet: true   # a Rendelések fül a Google táblázatból olvas (percenként), így a kézi javítások is látszanak
   google_oauth_testing: true # a Google-projekt tesztüzemben van -> a Gmail engedély 7 naponta lejár; ezt jelzi
+  # Élő nézet az ügyfélnek (böngészős link, felhasználónév + jelszó, csak megtekintés). Egyelőre kikapcsolva.
+  remote:
+    enabled: false
+    username: ugyfel
+    password: ""             # üresen hagyva a program generál egyet (a Rendszer kártyán látszik)

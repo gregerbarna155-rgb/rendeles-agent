@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import usage_limits
+from . import customers, remote, usage_limits
 from .stats import STATS
 
 log = logging.getLogger(__name__)
@@ -138,22 +138,46 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _local_only(self):
+        """Helyi kérés: a gépen futó böngészőből / ablakból (nem alagúton át az internetről)."""
         host = (self.headers.get("Host") or "").split(":")[0]
-        return host in ("localhost", "127.0.0.1")
+        forwarded = any(self.headers.get(h) for h in ("X-Forwarded-For", "Cf-Connecting-Ip",
+                                                      "Tailscale-Funnel-Request", "Forwarded", "X-Real-Ip"))
+        return host in ("localhost", "127.0.0.1") and not forwarded
+
+    def _viewer_ok(self):
+        """Ügyfélnézet (távoli, csak olvasás): be van-e kapcsolva és be van-e jelentkezve (süti)."""
+        if not remote.enabled():
+            return False
+        return remote.check_cookie(self.headers.get("Cookie", ""))
 
     def do_GET(self):
-        if not self._local_only():
-            return self._send(403, {"error": "csak helyben"})
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        viewer = not self._local_only()
+        if viewer:
+            if not remote.enabled():
+                return self._send(403, "Az ügyfélnézet nincs bekapcsolva.", "text/plain; charset=utf-8")
+            if u.path == "/login":
+                return self._send(200, remote.login_page(q.get("hiba") == "1"), "text/html; charset=utf-8")
+            if not self._viewer_ok():
+                if u.path.startswith("/api") or u.path == "/audio":
+                    return self._send(401, {"error": "bejelentkezés szükséges"})
+                return self._send(302, "", "text/plain", {"Location": "/login"})
+            if u.path in ("/api/log",):
+                return self._send(403, {"error": "ügyfélnézetben nem elérhető"})
         try:
             if u.path in ("/", "/index.html"):
                 return self._send(200, PAGE, "text/html; charset=utf-8")
             if u.path == "/api/status":
-                return self._send(200, {"live": STATS.live(), "summary": STATS.summary(),
-                                        "limits": usage_limits.get_cached(), "info": _info()})
+                live = STATS.live()
+                live["viewer"] = viewer
+                info = _info()
+                if not viewer:
+                    info["remote"] = remote.public_info()
+                return self._send(200, {"live": live, "summary": STATS.summary(),
+                                        "limits": usage_limits.get_cached(), "info": info})
             if u.path == "/api/limits":
-                return self._send(200, usage_limits.fetch(force=q.get("force") == "1"))
+                return self._send(200, usage_limits.fetch(force=q.get("force") == "1" and not viewer))
             if u.path == "/api/calls":
                 return self._send(200, STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
                                                    q.get("filter", ""), q.get("q", "")))
@@ -164,6 +188,17 @@ class Handler(BaseHTTPRequestHandler):
                                                        force=q.get("force") == "1"))
                 return self._send(200, {"source": "local", "rows": STATS.orders(
                     q.get("since", ""), q.get("filter", ""), q.get("q", ""), int(q.get("limit", 500)))})
+            if u.path == "/api/customers":
+                sync = _sheet_sync()
+                if sync and q.get("source") != "local":
+                    o = sync.orders(STATS, force=q.get("force") == "1")
+                    items, meta = o["rows"], {k: v for k, v in o.items() if k != "rows"}
+                else:
+                    items, meta = STATS.orders(limit=1000000), {"source": "local"}
+                res = customers.build(items, q.get("q", ""), q.get("seg", ""), q.get("sort", "utolso"),
+                                      int(q.get("limit", 200)), int(q.get("offset", 0)), q.get("key", ""))
+                res["meta"] = meta
+                return self._send(200, res)
             if u.path == "/api/call":
                 c = STATS.call(q.get("id", ""))
                 if c:
@@ -203,7 +238,17 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, {"Accept-Ranges": "bytes"})
 
     def do_POST(self):
-        # Csak a saját oldalunk hívhatja (más weboldal nem tud egyedi fejlécet küldeni előellenőrzés nélkül)
+        u0 = urlparse(self.path)
+        if u0.path == "/login" and not self._local_only() and remote.enabled():
+            n = int(self.headers.get("Content-Length") or 0)
+            form = parse_qs(self.rfile.read(min(n, 4096)).decode("utf-8", "replace"))
+            ok, cookie = remote.login((form.get("felhasznalo") or [""])[0], (form.get("jelszo") or [""])[0])
+            if ok:
+                return self._send(302, "", "text/plain", {"Location": "/", "Set-Cookie": cookie})
+            time.sleep(1.5)  # találgatás lassítása
+            return self._send(302, "", "text/plain", {"Location": "/login?hiba=1"})
+        # Csak a saját oldalunk hívhatja (más weboldal nem tud egyedi fejlécet küldeni előellenőrzés nélkül);
+        # az ügyfélnézetből (internetről) semmilyen művelet nem indítható.
         if not self._local_only() or self.headers.get("X-Rendeles") != "1":
             return self._send(403, {"error": "tiltott"})
         u = urlparse(self.path)

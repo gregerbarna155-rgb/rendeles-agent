@@ -14,7 +14,7 @@ for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "av",
 a = Analysis(["../run_agent.py"], pathex=[".."], datas=datas, binaries=binaries,
              hiddenimports=hiddenimports + ["agent.sinks.google_sheets", "agent.sinks.csv_sink",
                                             "agent.sinks.excel_online", "agent.dashboard", "agent.stats",
-                                            "agent.usage_limits", "agent.sheet_sync"],
+                                            "agent.usage_limits", "agent.sheet_sync", "agent.customers", "agent.remote"],
              excludes=["tkinter", "matplotlib", "IPython"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="RendelesAgent",
@@ -29,7 +29,7 @@ for pkg in ("webview", "pystray", "clr_loader", "pythonnet"):
     except Exception:
         pass
 ua = Analysis(["../run_ui.py"], pathex=[".."], datas=udatas, binaries=ubin,
-              hiddenimports=uhid + ["agent.desktop", "agent.dashboard", "agent.stats", "agent.usage_limits",
+              hiddenimports=uhid + ["agent.desktop", "agent.dashboard", "agent.stats", "agent.usage_limits", "agent.customers", "agent.remote",
                                     "clr", "pystray._win32", "PIL.Image", "yaml"],
               excludes=["tkinter", "matplotlib", "IPython", "faster_whisper", "ctranslate2", "onnxruntime",
                         "googleapiclient", "gspread", "anthropic"])

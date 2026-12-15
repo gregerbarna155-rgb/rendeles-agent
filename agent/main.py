@@ -616,7 +616,8 @@ def main():
     STATS.open(cfg["runtime"]["state_db"], cfg)
     dcfg = cfg.get("dashboard") or {}
     if dcfg.get("enabled", True):
-        from . import dashboard
+        from . import dashboard, remote
+        remote.configure(cfg, ROOT)
         dashboard.start(int(dcfg.get("port", dashboard.DEFAULT_PORT)), ROOT, retry=True)
     # Induláskor (pl. gépindításkor) még nem biztos, hogy van internet: újrapróbálja.
     wait = 30
