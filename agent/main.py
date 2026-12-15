@@ -330,8 +330,51 @@ def _dedupe_notes(parts: list) -> str:
     return "; ".join(out)
 
 
-def apply_validation(cfg, data: dict, email_text: str) -> bool:
+STD_PRICES = (4990, 5990, 6990, 7990, 8990, 9990, 11990, 12990, 14990, 15990, 17990, 19990, 24990, 29990)
+
+
+def _snap_price(x: str, cands) -> str:
+    """Elhallott ár igazítása a valószínű árhoz: '599' -> 5990, '9090' -> 9990 (1 számjegy eltérés)."""
+    import difflib
+    d = _digits(x)
+    if not d:
+        return d
+    cands = [str(c) for c in dict.fromkeys(cands)]
+    if d in cands:
+        return d
+    if d + "0" in cands:
+        return d + "0"
+    close = [c for c in cands if len(c) == len(d) and sum(a != b for a, b in zip(c, d)) == 1]
+    if len(close) == 1:
+        return close[0]
+    close = [c for c in cands if abs(len(c) - len(d)) == 1
+             and difflib.SequenceMatcher(None, c, d).ratio() >= 0.85]
+    return close[0] if len(close) == 1 else d
+
+
+def _fmt_ft(d: str) -> str:
+    return f"{int(d):,} Ft".replace(",", " ") if d else ""
+
+
+def _snap_prices(data: dict, email_text: str, subject: str = ""):
+    cands = [int(x) for x in re.findall(r"\b(\d{4,5})\b", f"{subject} {email_text or ''}".replace(" ", ""))
+             if 1000 <= int(x) <= 99990 and str(x).endswith("90")]
+    m = re.search(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si\s+[aá]r\s*:\s*([\d .]+)", email_text or "", re.I)
+    if m and _digits(m.group(1)):
+        cands.insert(0, int(_digits(m.group(1))))
+    cands += list(STD_PRICES)
+    ar = _snap_price(data.get("ar"), cands)
+    if ar and ar != _digits(data.get("ar")):
+        log.info("Ár igazítva: %s -> %s", data.get("ar"), _fmt_ft(ar))
+        data["ar"] = _fmt_ft(ar)
+    v = data.get("_ellenorzes")
+    if isinstance(v, dict) and v.get("vegleges_ar"):
+        v["vegleges_ar"] = _snap_price(v["vegleges_ar"], cands)
+
+
+def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
+    _snap_prices(data, email_text, subject)
     _status_guard(data, cfg)
     _price_guard(data, email_text)
     if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
@@ -506,7 +549,7 @@ class Pipeline:
                 data["_ellenorzes"] = chk
             run_refine(self.cfg, self.ex, transcript, pe.text, data)
             data["_atirat"] = transcript
-            flag = apply_validation(self.cfg, data, pe.text)
+            flag = apply_validation(self.cfg, data, pe.text, pe.subject)
             data.pop("_atirat", None)
             STATS.step("iras")
             row = build_row(self.cfg, pe, data, link, transcript)
@@ -552,6 +595,9 @@ class Pipeline:
         STATS.set_queue(list(reversed(new)))  # a levelek adatai lent, a beolvasás után kerülnek mellé
         if new:
             log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
+        # A nemrég hibázott leveleket (pl. üres/még el nem készült felvétel) csak pár perc múlva próbáljuk újra
+        wait_min = float(self.cfg["runtime"].get("retry_after_minutes", 10))
+        new = [i for i in new if not self.state.recent_error(i, wait_min)]
         order = list(reversed(new))  # legrégebbi először
         if g.get("priority_query") and new:  # pl. ÁDÁM HANGGAL előre: külön keresés, letöltés nélkül
             try:
