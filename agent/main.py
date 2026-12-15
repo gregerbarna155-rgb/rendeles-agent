@@ -491,21 +491,24 @@ class Pipeline:
         cleanup_old_files(self.cfg)
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
-        STATS.matches, STATS.queue = len(ids), len(new)
+        STATS.matches = len(ids)
+        STATS.set_queue(list(reversed(new)), getattr(self.gmail, "meta", None), self.state.attempts)
         if new:
             log.info("%d találat, ebből %d feldolgozandó", len(ids), len(new))
         for mid in reversed(new):  # legrégebbi először
             if _stop or STATS.paused:
                 break
-            STATS.queue = max(0, STATS.queue - 1)
             pe = parse_gmail_message(self.gmail.get(mid))
             if subj_rx and not subj_rx.search(pe.subject):
                 self.state.mark_ok(mid, pe.subject)  # nem ránk tartozik, többet ne nézze
+                STATS.queue_skip(mid, pe.subject, "nem ránk tartozik (tárgy)")
                 continue
             if hasattr(self.sink, "contains") and self.sink.contains(mid):
                 log.info("Már szerepel a táblázatban, kihagyom: %s", pe.subject)
                 self.state.mark_ok(mid, pe.subject)
+                STATS.queue_skip(mid, pe.subject, "már szerepel a táblázatban")
                 continue
+            STATS.queue_pop(mid)
             STATS.call_start(mid, pe.subject, _email_name(pe.text))
             try:
                 data, flag, transcript = self.process(pe)

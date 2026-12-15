@@ -89,6 +89,9 @@ class Stats:
         self.cfg = {}
         self.logbuf = LogBuffer()
         self._call = None  # aktuális hívás gyűjtője
+        self.pending = []  # sorban váró levelek (legrégebbi elöl): dict(id, subject, sender, date, attempts)
+        self.skipped = deque(maxlen=200)  # kihagyott levelek (nem ránk tartozik / már a táblázatban)
+        self._meta = {}  # Gmail fejlécek gyorsítótára (azonosító -> tárgy, feladó, dátum)
 
     # ---------- adatbázis ----------
     def open(self, path: str, cfg: dict = None):
@@ -339,6 +342,53 @@ class Stats:
                             "WHERE result='folyamatban' AND started_at < ?",
                             ((datetime.now() - timedelta(hours=2)).isoformat(timespec="seconds"),))
             self.db.commit()
+
+    # ---------- levélsor ----------
+    def set_queue(self, ids, meta_fn=None, attempts_fn=None):
+        """A feldolgozandó levelek sorrendje (legrégebbi elöl). A fejléceket csak egyszer kéri le levelenként."""
+        items = []
+        for n, mid in enumerate(ids):
+            m = self._meta.get(mid)
+            if m is None and meta_fn and n < 150:  # nagy hátraléknál csak az első 150 fejlécét kéri le körönként
+                try:
+                    m = meta_fn(mid) or {}
+                except Exception:  # noqa: BLE001
+                    m = {}
+                self._meta[mid] = m
+            it = {"id": mid, **(m or {})}
+            if attempts_fn:
+                try:
+                    it["attempts"] = attempts_fn(mid)
+                except Exception:  # noqa: BLE001
+                    pass
+            items.append(it)
+        if len(self._meta) > 5000:
+            keep = set(ids)
+            self._meta = {k: v for k, v in self._meta.items() if k in keep}
+        with self._lock:
+            self.pending = items
+            self.queue = len(items)
+
+    def queue_pop(self, mid):
+        with self._lock:
+            self.pending = [p for p in self.pending if p["id"] != mid]
+            self.queue = len(self.pending)
+
+    def queue_skip(self, mid, subject, reason):
+        m = self._meta.get(mid) or {}
+        self.skipped.appendleft({"id": mid, "subject": subject or m.get("subject", ""), "sender": m.get("sender", ""),
+                                 "date": m.get("date", ""), "reason": reason, "at": _now()})
+        self.queue_pop(mid)
+
+    def mail_view(self, done_limit=50):
+        with self._lock:
+            pend = list(self.pending)
+        done = self._q("""SELECT message_id, subject, email_name, started_at, finished_at, result, statusz, vevo_nev,
+                          t_total, error FROM calls WHERE result!='folyamatban' ORDER BY started_at DESC LIMIT ?""",
+                       (int(done_limit),)) if self.db else []
+        return {"current": self.live()["current"], "pending": pend, "done": done, "skipped": list(self.skipped)[:100],
+                "paused": self.paused, "next_poll": self.next_poll, "last_poll": self.last_poll,
+                "matches": self.matches, "now": time.time()}
 
     def live(self):
         cur = None

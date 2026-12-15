@@ -30,6 +30,7 @@ a{color:var(--accent2)}
 .nav{display:grid;gap:2px;margin-top:22px}
 .nav button{all:unset;display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;color:var(--ink2);cursor:pointer;font-weight:500}
 .nav button:hover{background:var(--hover)}
+.nav .cnt{margin-left:auto;font-size:11.5px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
 .nav button.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
 .side .foot{margin-top:auto;display:grid;gap:8px;padding:0 8px;font-size:12.5px}
 .status{display:flex;align-items:center;gap:8px;font-weight:600}
@@ -199,6 +200,7 @@ details[open]>summary::before{transform:rotate(90deg)}
   <nav class="nav" id="nav">
     <button data-v="att" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 9h8V3h-8z"/></svg>Áttekintés</button>
     <button data-v="rend"><svg class="i" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4"/></svg>Rendelések</button>
+    <button data-v="lev"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6"/></svg>Levelek<span class="cnt" id="navQ"></span></button>
     <button data-v="vas"><svg class="i" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Vásárlók</button>
   </nav>
   <div class="foot">
@@ -285,6 +287,30 @@ details[open]>summary::before{transform:rotate(90deg)}
       <div class="tw"><table>
         <thead><tr><th>Idő</th><th>Ügyfél</th><th>Telefon</th><th>Cím</th><th>Termék</th><th class="n">Ár</th><th>Státusz</th></tr></thead>
         <tbody id="olist"></tbody></table></div>
+    </section>
+  </div>
+
+  <!-- LEVELEK -->
+  <div class="page" id="vLev" style="display:none">
+    <section class="panel"><div class="kpis" id="mstats"></div></section>
+    <section class="panel">
+      <div class="ph"><h2>Feldolgozás alatt</h2><span class="spacer"></span><span class="muted small" id="mnext"></span></div>
+      <div class="pb" id="mcur"></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h2>Sorban vár</h2><span class="muted small" id="mpcount"></span><span class="spacer"></span><span class="muted small">a legrégebbi kerül sorra először</span></div>
+      <div class="tw"><table><thead><tr><th class="n" style="width:50px">#</th><th>Érkezett</th><th>Tárgy</th><th>Feladó</th><th>Megjegyzés</th></tr></thead>
+        <tbody id="mpend"></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h2>Kész</h2><span class="muted small">legutóbbi 50</span></div>
+      <div class="tw"><table><thead><tr><th>Idő</th><th>Tárgy</th><th>Ügyfél</th><th>Eredmény</th><th class="n">Feldolgozás</th></tr></thead>
+        <tbody id="mdone"></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h2>Kihagyva</h2><span class="muted small">a program indulása óta; ezeket nem dolgozza fel</span></div>
+      <div class="tw"><table><thead><tr><th>Idő</th><th>Tárgy</th><th>Ok</th></tr></thead>
+        <tbody id="mskip"></tbody></table></div>
     </section>
   </div>
 
@@ -394,6 +420,7 @@ function render(){
   else if(L.last_poll_ok===false) setState("stop","Hiba a legutóbbi körben");
   else setState("run","Fut");
   $("#ver").textContent = L.version ? "v"+L.version : "";
+  $("#navQ").textContent = (L.queue||0) + (L.current?1:0) ? String((L.queue||0) + (L.current?1:0)) : "";
   $("#uptime").textContent = L.mode==="agent" ? "Fut "+longDur(L.uptime)+" óta" : "";
   const V=!!L.viewer;
   $("#viewerNote").style.display = V?"":"none";
@@ -779,16 +806,43 @@ $("#btnCcsv").onclick = () => downloadCsv("vasarlok",
   ["Név","Telefon","Irányítószám","Település","Cím","Hívások","Rendelések","Összesen (Ft)","Termékek","Első hívás","Utolsó hívás","Utolsó státusz"],
   CUST.map(c=>[c.nev,c.telefon,c.iranyitoszam,c.telepules,c.cim,c.hivasok,c.rendelesek,c.osszeg,c.termekek.map(([p,n])=>`${p} x${n}`).join(", "),(c.elso||"").slice(0,10),(c.utolso||"").slice(0,10),c.utolso_statusz]));
 
+// ---------- Levelek ----------
+function shortSubj(t){ return String(t||"").replace(/^ÚJ - ÁDÁM HANGGAL - Sikeres értékesítés - bejövő vonalon - /,"").replace(/^(ÚJ - )?/,""); }
+function sender(t){ t=String(t||""); const m=t.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>/); return m?m[1]:t; }
+let MKEY="";
+async function loadMails(){
+  const j=await getJ("/api/mails"); const key=JSON.stringify([j.pending.map(p=>p.id),j.done.map(d=>[d.message_id,d.result]),j.skipped.length,j.current&&[j.current.message_id,j.current.step,Math.round((j.current.progress||0)*20)]]);
+  if(j.next_poll){ const s=j.next_poll-(Date.now()/1000-serverSkew); $("#mnext").textContent = j.paused?"Szüneteltetve":(s>1?`Következő Gmail-ellenőrzés ${dur(s)} múlva`:"Gmail ellenőrzése…"); }
+  if(key===MKEY) return; MKEY=key;
+  const today=(new Date()).toISOString().slice(0,10);
+  const doneToday=j.done.filter(d=>(d.started_at||"").slice(0,10)===today);
+  $("#mstats").innerHTML = kpi(j.current?"1":"0","Feldolgozás alatt","&nbsp;") + kpi(nf.format(j.pending.length),"Sorban vár", j.pending.length&&S?.summary?.ma?.avg_total?`kb. ${longDur(j.pending.length*S.summary.ma.avg_total)} alatt végez`:"&nbsp;", j.pending.length?"warn":"") +
+    kpi(nf.format(doneToday.length),"Ma kész", `${doneToday.filter(d=>d.result==="hiba").length} hibás`) + kpi(nf.format(j.skipped.length),"Kihagyva","indulás óta") + kpi(nf.format(j.matches||0),"Illeszkedő levél","a Gmail-keresés szerint");
+  const c=j.current;
+  $("#mcur").innerHTML = c ? `<div class="now-name">${esc(c.name||"Ismeretlen ügyfél")}</div><div class="muted small">${esc(shortSubj(c.subject))}</div>
+      <div class="muted small" style="margin-top:6px">Lépés: <b>${esc((S?.live?.steps||[]).find(x=>x[0]===c.step)?.[1]||"indul")}</b>${c.progress!=null?` · ${Math.round(c.progress*100)}%`:""} · eltelt ${dur(c.elapsed)}</div>`
+    : `<span class="muted">Most nincs folyamatban levél.</span>`;
+  $("#mpcount").textContent = j.pending.length ? ` · ${j.pending.length} levél` : "";
+  $("#mpend").innerHTML = j.pending.map((p,i)=>`<tr><td class="n">${i+1}.</td><td class="num" style="white-space:nowrap">${hhmm(p.date)||'<span class="muted">–</span>'}</td>
+      <td>${esc(shortSubj(p.subject))||'<span class="muted">(még nincs lekérve)</span>'}</td><td class="muted">${esc(sender(p.sender))}</td>
+      <td>${p.attempts?`<span class="tag chk">${p.attempts}. újrapróbálás</span>`:""}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">Nincs várakozó levél.</td></tr>`;
+  $("#mdone").innerHTML = j.done.map(d=>`<tr class="r" data-id="${esc(d.message_id)}"><td class="num" style="white-space:nowrap">${hhmm(d.started_at)}</td>
+      <td>${esc(shortSubj(d.subject))}</td><td>${esc(d.vevo_nev||d.email_name||"–")}</td><td>${stBadge(d)}${d.error?`<div class="sub">${esc(String(d.error).slice(0,120))}</div>`:""}</td><td class="n">${dur(d.t_total)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">Még nincs feldolgozott levél.</td></tr>`;
+  $("#mskip").innerHTML = j.skipped.map(k=>`<tr><td class="num" style="white-space:nowrap">${hhmm(k.at)}</td><td>${esc(shortSubj(k.subject))}</td><td class="muted">${esc(k.reason)}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">Nincs kihagyott levél.</td></tr>`;
+}
+$("#mdone").onclick = e => { const tr=e.target.closest("tr[data-id]"); if(tr) openCall(tr.dataset.id); };
+
 // ---------- navigáció ----------
-const TITLES={att:"Áttekintés", rend:"Rendelések", vas:"Vásárlók"};
+const TITLES={att:"Áttekintés", rend:"Rendelések", lev:"Levelek", vas:"Vásárlók"};
 function show(v){
   view=v; $$("#nav button").forEach(x=>x.classList.toggle("on",x.dataset.v===v));
-  $("#vAtt").style.display=v==="att"?"":"none"; $("#vRend").style.display=v==="rend"?"":"none"; $("#vVas").style.display=v==="vas"?"":"none";
+  $("#vAtt").style.display=v==="att"?"":"none"; $("#vRend").style.display=v==="rend"?"":"none"; $("#vVas").style.display=v==="vas"?"":"none"; $("#vLev").style.display=v==="lev"?"":"none";
   $("#pageTitle").textContent=TITLES[v];
-  if(v==="att" && S) render(); if(v==="rend") loadOrders(true); if(v==="vas") loadCustomers(true);
+  if(v==="att" && S) render(); if(v==="rend") loadOrders(true); if(v==="vas") loadCustomers(true); if(v==="lev"){ MKEY=""; loadMails(); }
   window.scrollTo(0,0);
 }
 $("#nav").onclick = e => { const b=e.target.closest("button"); if(b) show(b.dataset.v); };
+setInterval(()=>{ if(view==="lev") loadMails(); }, 2000);
 setInterval(()=>{ if(view==="rend") loadOrders(false); if(view==="vas" && cOff===0) loadCustomers(false); }, 6000);
 
 $("#rows").onclick = e => { const tr=e.target.closest("tr[data-id]"); if(tr) openCall(tr.dataset.id); };

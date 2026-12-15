@@ -188,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
                                                        force=q.get("force") == "1"))
                 return self._send(200, {"source": "local", "rows": STATS.orders(
                     q.get("since", ""), q.get("filter", ""), q.get("q", ""), int(q.get("limit", 500)))})
+            if u.path == "/api/mails":
+                return self._send(200, STATS.mail_view(int(q.get("limit", 50))))
             if u.path == "/api/customers":
                 sync = _sheet_sync()
                 if sync and q.get("source") != "local":

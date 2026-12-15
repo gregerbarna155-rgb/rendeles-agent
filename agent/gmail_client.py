@@ -45,6 +45,16 @@ class GmailClient:
     def get(self, message_id: str) -> dict:
         return self.svc.users().messages().get(userId="me", id=message_id, format="full").execute()
 
+    def meta(self, message_id: str) -> dict:
+        """Csak a fejlécek (tárgy, feladó, dátum) a kezelőfelület levéllistájához; olcsó Gmail-hívás, MI nélkül."""
+        m = self.svc.users().messages().get(userId="me", id=message_id, format="metadata",
+                                            metadataHeaders=["Subject", "From", "Date"]).execute()
+        h = {x["name"].lower(): x["value"] for x in m.get("payload", {}).get("headers", [])}
+        ts = int(m.get("internalDate", 0)) / 1000 if m.get("internalDate") else None
+        from datetime import datetime
+        return {"subject": h.get("subject", ""), "sender": h.get("from", ""),
+                "date": datetime.fromtimestamp(ts).isoformat(timespec="seconds") if ts else h.get("date", "")}
+
     def get_attachment(self, message_id: str, attachment_id: str) -> bytes:
         att = self.svc.users().messages().attachments().get(
             userId="me", messageId=message_id, id=attachment_id).execute()
