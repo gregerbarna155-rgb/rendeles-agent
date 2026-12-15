@@ -62,7 +62,7 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
         st = norm_status(changes["statusz"])
         if not st:
             raise ValueError("Ismeretlen státusz: csak Kérte, Egyeztetni, Bizonytalan, Elutasítja vagy "
-                             "Időzített rendelés lehet.")
+                             "Időzített rendelés, Visszahívni lehet.")
         changes["statusz"] = st
     changes = {k: v[:500] for k, v in changes.items()}
     if not changes:

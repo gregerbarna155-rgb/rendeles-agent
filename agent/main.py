@@ -94,8 +94,11 @@ def build_context(cfg, pe: ParsedEmail, data: dict, link: str, transcript: str) 
     bizonyitek = ""
     if valasz:
         bizonyitek = f"{cimke}{f' [{ido}]' if ido else ''}: " + (f"K: „{kerdes}” – " if kerdes else "") + f"V: „{valasz}”"
-    ctx["megjegyzes_es_ellenorzes"] = " | ".join(
-        x for x in (bizonyitek, megj, f"Ellenőrizni: {biz}" if biz else "") if x)
+    parts = [bizonyitek, megj, f"Ellenőrizni: {biz}" if biz else ""]
+    label = str(((cfg.get("rules") or {}).get("callback_label", "VISSZAHÍVNI")) or "").strip()
+    if label and megj.upper().startswith(label.upper()):  # a visszahívás jelölése a cella elejére
+        parts = [megj, bizonyitek, parts[2]]
+    ctx["megjegyzes_es_ellenorzes"] = " | ".join(x for x in parts if x)
     # Szabályok a tárgy/levélszöveg alapján (config.yaml: output.rules)
     for name, rule in (cfg["output"].get("rules") or {}).items():
         src = ctx["targy"] if rule.get("source", "targy") == "targy" else pe.text
@@ -300,13 +303,29 @@ def _status_guard(data: dict, cfg: dict = None):
     kerdes = str(data.get("operator_kerdes", "") or "").strip()
     v_dontes = str(v.get("dontes", "") or "").lower()
     refuse = re.search(r"\bnem\s+(kérem|kell|kérek|szeretném|szeretnék|köszönöm|érdekel|rendelek)\b", val.lower())
-    if jel == "nem" or refuse or (jel != "igen" and re.match(r"^\W*nem\b", val.lower())) or (
-            v_dontes == "nem" and jel != "igen"):
-        if st.lower() in ("kérte", "egyeztetni", "bizonytalan", ""):
-            data["statusz"] = "Elutasítja"
-        data["van_rendeles"] = False
-        data["bizonytalan"] = ""
-        return
+    # Az első kinyerés szerint nemet mondott. A szófordulatot ("nem kérem", "nem...") csak akkor nézzük, ha a
+    # modell nem mondott egyértelmű igent: "Igen, de többet nem kérek" a bővítés elutasítása, nem a rendelésé.
+    no_first = jel == "nem" or (jel != "igen" and bool(refuse or re.match(r"^\W*nem\b", val.lower())))
+    has_v = v_dontes in ("igen", "nem", "nem egyértelmű")  # a második ellenőrzés lefutott
+    no_second = v_dontes == "nem"
+    if no_first or no_second:
+        if (no_first and no_second) or (no_first and not has_v):
+            # mindkét független döntés szerint (vagy második ellenőrzés nélkül) elutasította
+            if st.lower() in ("kérte", "egyeztetni", "bizonytalan", ""):
+                data["statusz"] = "Elutasítja"
+            data["van_rendeles"] = False
+            data["bizonytalan"] = ""
+            return
+        if jel != "igen":
+            # a két döntés nem egyezik: nem vesszük elutasításnak (rendelés ne vesszen el), ember döntsön
+            data["statusz"] = "Bizonytalan"
+            data["van_rendeles"] = True
+            biz = str(data.get("bizonytalan", "") or "").strip()
+            why = (f"a kinyerés szerint '{jel or 'nem'}', a második ellenőrzés szerint '{v_dontes}'"
+                   + (f" ({v.get('indoklas')})" if v.get("indoklas") else ""))
+            data["bizonytalan"] = "; ".join(x for x in ["RENDELÉS NEM BIZTOS: " + why, biz] if x)
+            return
+        # jel == "igen", de a második ellenőrzés "nem": a lenti Kérte-feltételek Bizonytalanra teszik
     oka = str(data.get("egyeztetes_oka", "") or "").lower()
     rules = (cfg or {}).get("rules") or {}
     v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
@@ -366,6 +385,28 @@ def _status_guard(data: dict, cfg: dict = None):
         for k in ("megjegyzes", "bizonytalan"):
             parts = [p.strip() for p in re.split(r";\s*", str(data.get(k, "") or ""))]
             data[k] = "; ".join(p for p in parts if p and not re.search(r"[aá]tv[eé]t|[aá]tveszi", p, re.I))
+
+
+_CALLBACK = re.compile(r"vissza\s*h[ií]v|visszah[ií]v", re.I)
+
+
+def _mark_callback(data: dict, cfg: dict = None):
+    """Ha a robot visszahívást ígért (pl. 'kolléganő visszahívja'), a sor jól látható jelölést kap: a
+    Megjegyzés elejére 'VISSZAHÍVNI' kerül (config: rules.callback_label), és ha a rules.callback_status
+    meg van adva (pl. 'Visszahívni'), a státusz is az lesz. Elutasított hívásnál nem jelöl."""
+    if not data.get("van_rendeles", True) or str(data.get("statusz", "")).strip().lower() == "elutasítja":
+        return
+    rules = (cfg or {}).get("rules") or {}
+    oka = str(data.get("egyeztetes_oka", "") or "").strip().lower()
+    megj = str(data.get("megjegyzes", "") or "")
+    if not (oka == "visszahívás/időpont" or _CALLBACK.search(megj)):
+        return
+    label = str(rules.get("callback_label", "VISSZAHÍVNI") or "").strip()
+    if label and not megj.upper().startswith(label.upper()):
+        data["megjegyzes"] = f"{label}: {megj}".strip().rstrip(":") if megj else label
+    status = str(rules.get("callback_status", "") or "").strip()
+    if status and str(data.get("statusz", "")).strip().lower() in ("egyeztetni", "kérte", ""):
+        data["statusz"] = status
 
 
 def _price_guard(data: dict, email_text: str):
@@ -453,6 +494,7 @@ def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> boo
         if notes:
             biz = str(data.get("bizonytalan", "") or "").strip()
             data["bizonytalan"] = _dedupe_notes([biz] + notes)
+    _mark_callback(data, cfg)
     if not data.get("van_rendeles", True):
         return False
     # Sárga sor csak akkor, ha a RENDELÉS maga kétes (Bizonytalan). Az Egyeztetni státusznak saját színe van

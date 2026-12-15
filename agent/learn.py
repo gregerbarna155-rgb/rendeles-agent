@@ -22,7 +22,7 @@ PATH = Path("data") / "javitasok.jsonl"  # a program mappájához képest (main:
 _cache = {"mtime": None, "rows": []}
 _write_lock = threading.Lock()
 NAME_ADDR = ("vevo_nev", "iranyitoszam", "telepules", "cim")
-STATUSES = ("Kérte", "Egyeztetni", "Bizonytalan", "Elutasítja", "Időzített rendelés")
+STATUSES = ("Kérte", "Egyeztetni", "Bizonytalan", "Elutasítja", "Időzített rendelés", "Visszahívni")
 MAX_LEN = 200
 
 

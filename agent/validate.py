@@ -97,18 +97,58 @@ def _norm(s: str) -> str:
     return "".join(c for c in s if c.isalnum())
 
 
-def _fix_town(data: dict, notes: list):
+_TOWN_ZIPS = None
+
+
+def zips_for_town(town: str) -> list:
+    """A település irányítószámai (a Posta listából; kis/nagybetű és ékezet nem számít)."""
+    global _TOWN_ZIPS
+    _load()
+    if _TOWN_ZIPS is None:
+        rev = {}
+        for z, ts in (_ZIP or {}).items():
+            for t in (ts if isinstance(ts, list) else [ts]):
+                rev.setdefault(_norm(t), []).append(z)
+        _TOWN_ZIPS = rev
+    return sorted(_TOWN_ZIPS.get(_norm(town), []))
+
+
+def _email_zip(email_text: str) -> str:
+    m = re.search(r"C[ií]m[ \t]*:[ \t]*([^\n]*)", email_text or "", re.I)
+    z = re.search(r"\b(\d{4})\b", m.group(1)) if m else None
+    return z.group(1) if z else ""
+
+
+def _fix_town(data: dict, notes: list, email_text: str = ""):
+    """Irányítószám és település összevetése. Ha a település valódi, de az irányítószám másik településé,
+    akkor valószínűleg az irányítószám elhallás: a település irányítószámai közül a levélben szereplőt, vagy
+    az egyetlen, egy számjegyben eltérőt választja. Ha így sem egyértelmű, nem ír át semmit, csak jelöl.
+    Ha a település üres vagy nem létező (elhallott) név, az irányítószám szerintire javítja."""
     zip_ = re.sub(r"\D", "", str(data.get("iranyitoszam", "")))
     town = str(data.get("telepules", "")).strip()
-    if not zip_:
-        notes.append("hiányzik az irányítószám")
-        return
-    if len(zip_) != 4 or zip_ not in _ZIP:
-        notes.append(f"ismeretlen irányítószám ({zip_})")
+    town_zips = zips_for_town(town) if town else []
+    if not zip_ or len(zip_) != 4 or zip_ not in _ZIP:
+        if town_zips and len(town_zips) == 1:  # pl. hiányzó/elhallott irányítószám, de egyértelmű település
+            log.info("Irányítószám a település alapján: %s -> %s (%s)", zip_ or "-", town_zips[0], town)
+            data["iranyitoszam"] = town_zips[0]
+            return
+        notes.append("hiányzik az irányítószám" if not zip_ else f"ismeretlen irányítószám ({zip_})")
         return
     data["iranyitoszam"] = zip_
     towns = _ZIP[zip_]
     if any(_norm(t) == _norm(town) for t in towns):
+        return
+    if town_zips:
+        # Valódi település, de az irányítószám másiké: melyik a hibás?
+        em = _email_zip(email_text)
+        cands = [z for z in town_zips if z == em] or \
+                [z for z in town_zips if sum(a != b for a, b in zip(z, zip_)) == 1]
+        if len(cands) == 1:
+            log.info("Irányítószám javítva a település alapján: %s -> %s (%s)", zip_, cands[0], town)
+            data["iranyitoszam"] = cands[0]
+            return
+        notes.append(f"irányítószám és település nem egyezik: {zip_} = {', '.join(towns[:3])}, "
+                     f"{town} = {', '.join(town_zips[:3])}")
         return
     if len(towns) == 1:
         new = towns[0]
@@ -250,7 +290,7 @@ def validate(data: dict, email_text: str = "") -> list:
     notes = []
     if not data.get("van_rendeles", True):
         return notes
-    _fix_town(data, notes)
+    _fix_town(data, notes, email_text)
     _fix_given_names(data, notes, email_text)
     _compare_email_name(data, email_text, notes)
     cim = str(data.get("cim", "")).strip()

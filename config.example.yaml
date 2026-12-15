@@ -192,6 +192,10 @@ rules:
   # Ha az ügyfél igent mondott a rendelésre és az átvételre, a cím teljes, de a robot visszahívást ígér
   # (pl. szállítási nap miatt): true = Kérte (az ok a megjegyzésben), false = Egyeztetni.
   callback_is_kerte: false
+  # Visszahívásos hívás (pl. 'kolléganő visszahívja'): a Megjegyzés cella elejére ez a jelölés kerül.
+  callback_label: 'VISSZAHÍVNI'
+  # Ha megadod (pl. 'Visszahívni'), a státusz is ez lesz (a lap legördülő listájában is szerepelnie kell).
+  callback_status: ''
 
 runtime:
   state_db: data/state.sqlite
