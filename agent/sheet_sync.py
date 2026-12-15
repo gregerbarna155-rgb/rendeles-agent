@@ -140,7 +140,7 @@ class SheetSync:
                 "ar": f.get("ar", ""), "megjegyzes": f.get("megjegyzes", ""),
                 "flagged": loc.get("flagged") or (1 if "ellenőrizni" in f.get("megjegyzes", "").lower() else 0),
                 "bizonytalan": loc.get("bizonytalan"), "audio_seconds": loc.get("audio_seconds"),
-                "row": row, "dontes": loc.get("dontes") or {}, "from_sheet": True, "local": bool(loc),
+                "row": row, "dontes": loc.get("dontes") or {}, "javitva": loc.get("javitva"), "from_sheet": True, "local": bool(loc),
             })
         # ügyfél-előzmény a táblázat összes sorából (azonos telefonszám, vagy név + irányítószám)
         by = {}

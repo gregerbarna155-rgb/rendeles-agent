@@ -84,6 +84,54 @@ def _audio_path(message_id: str):
 _sync = {"obj": None, "tried": False}
 
 
+_auth = {"t": 0.0, "v": None, "bg": False}
+
+
+def _claude_auth():
+    """Claude Code belépés állapota a felület figyelmeztető sávjához (agent.claude_auth, ha van); 60 mp-ig tárolva,
+    a lekérdezés a háttérben fut, hogy a felület ne akadjon."""
+    if time.time() - _auth["t"] > 60 and not _auth["bg"]:
+        _auth["bg"] = True
+
+        def run():
+            try:
+                from . import claude_auth
+                _auth["v"] = claude_auth.status()
+            except ImportError:
+                _auth["v"] = None
+            except Exception as e:  # noqa: BLE001
+                _auth["v"] = {"telepitve": None, "belepve": None, "uzenet": str(e)[:200]}
+            finally:
+                _auth["t"], _auth["bg"] = time.time(), False
+        threading.Thread(target=run, daemon=True).start()
+    return _auth["v"]
+
+
+def _claude_login():
+    try:
+        from . import claude_auth
+        fn = getattr(claude_auth, "open_login", None)
+        if fn:
+            fn()
+            _auth["t"] = 0.0
+            return
+    except ImportError:
+        pass
+    import subprocess
+    import sys
+    exe = Path(sys.executable).with_name("RendelesAgent.exe") if getattr(sys, "frozen", False) else None
+    args = [str(exe), "--claude-belepes"] if exe and exe.exists() else [sys.executable, "-m", "agent.main", "--claude-belepes"]
+    subprocess.Popen(args, cwd=str(_ROOT), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    _auth["t"] = 0.0
+
+
+def _read_json(handler, limit=65536):
+    n = int(handler.headers.get("Content-Length") or 0)
+    if n <= 0 or n > limit:
+        return {}
+    return json.loads(handler.rfile.read(n).decode("utf-8"))
+
+
 def _sheet_sync():
     """A Rendelések nézet a Google táblázatból olvas, ha az a kimenet (és az agent fut, mert annak van gspread-je)."""
     if _sync["tried"]:
@@ -174,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                 info = _info()
                 if not viewer:
                     info["remote"] = remote.public_info()
+                    info["claude_auth"] = _claude_auth()
                 return self._send(200, {"live": live, "summary": STATS.summary(),
                                         "limits": usage_limits.get_cached(), "info": info})
             if u.path == "/api/limits":
@@ -255,6 +304,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "tiltott"})
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/claude-login":
+            try:
+                _claude_login()
+            except Exception as e:  # noqa: BLE001
+                return self._send(500, {"error": f"A bejelentkezés nem indult el: {e}"})
+            log.info("Claude-bejelentkezés indítva a kezelőfelületről")
+            return self._send(200, {"ok": True})
         if STATS.mode != "agent" and u.path != "/api/limits":
             return self._send(409, {"error": "Az agent nem fut, ezért ez a gomb most nem működik."})
         if u.path == "/api/pause":
@@ -266,6 +322,16 @@ class Handler(BaseHTTPRequestHandler):
             log.info("Folytatás a kezelőfelületről")
         elif u.path == "/api/poll":
             STATS.poll_now.set()
+        elif u.path == "/api/edit":
+            try:
+                body = _read_json(self)
+                from . import edits
+                res = edits.apply(_ROOT, STATS, _sheet_sync(), body.get("message_id") or "", body.get("sheet_row"),
+                                  body.get("changes") or {}, body.get("old") or {})
+            except Exception as e:  # noqa: BLE001
+                log.warning("Adatjavítás nem sikerült: %s", e)
+                return self._send(400, {"error": str(e)[:300]})
+            return self._send(200, res)
         elif u.path == "/api/retry":
             if not _retry(q.get("id", "")):
                 return self._send(400, {"error": "hibás azonosító"})

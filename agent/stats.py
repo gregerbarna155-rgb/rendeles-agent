@@ -43,7 +43,7 @@ CALL_COLS = {
     "error": "TEXT", "audio_file": "TEXT", "review_file": "TEXT", "hang_url": "TEXT",
     "transcript": "TEXT", "data_json": "TEXT",
     "row_json": "TEXT",  # a táblázatba írt teljes sor (oszlopnév -> érték)
-    "telefon": "TEXT",
+    "telefon": "TEXT", "javitva": "TEXT",
 }
 
 
@@ -315,7 +315,7 @@ class Stats:
             args += [f"%{search}%"] * 8
         args.append(int(limit))
         rows = self._q(f"""SELECT message_id, started_at, statusz, vevo_nev, email_name, iranyitoszam, telepules, cim,
-                telefon, termek, ar, flagged, bizonytalan, megjegyzes, audio_seconds, row_json, data_json, hang_url
+                telefon, termek, ar, flagged, bizonytalan, megjegyzes, audio_seconds, row_json, data_json, hang_url, javitva
                 FROM calls WHERE {' AND '.join(where)} ORDER BY started_at DESC LIMIT ?""", args)
         for r in rows:
             for k in ("row_json", "data_json"):
@@ -325,7 +325,7 @@ class Stats:
                     r[k[:-5]] = {}
             d = r.pop("data")
             r["dontes"] = {k: d.get(k) for k in ("operator_kerdes", "ugyfel_valasza", "valasz_idopont",
-                                                 "valasz_jelentese")}
+                                                 "valasz_jelentese", "ellenorizendo_reszek")}
             r["masodik"] = (d.get("_ellenorzes") or {}).get("dontes")
         self._attach_history(rows)
         return rows
@@ -366,6 +366,15 @@ class Stats:
                 "lista": [{"id": h["message_id"], "datum": h["started_at"], "statusz": h["statusz"],
                            "termek": h["termek"], "ar": h["ar"]} for h in hist[:12]],
             }
+
+    def update_call(self, message_id, fields: dict):
+        fields = {k: v for k, v in fields.items() if k in CALL_COLS and k != "message_id"}
+        if not self.db or not fields:
+            return
+        with self._lock:
+            self.db.execute(f"UPDATE calls SET {', '.join(k + '=?' for k in fields)} WHERE message_id=?",
+                            [*fields.values(), message_id])
+            self.db.commit()
 
     def call(self, message_id):
         r = self._q("SELECT * FROM calls WHERE message_id=?", (message_id,))

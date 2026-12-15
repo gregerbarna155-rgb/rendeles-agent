@@ -155,6 +155,19 @@ Fent: ügyfelek és vásárlók száma, többször rendelők, összes érték, �
 hányszor rendeltek, települések. Szűrés (rendelt, többször rendelt, többször hívott, függő döntés, nem
 rendelt), rendezés az oszlopfejlécre kattintva, kereső, letöltés Excelbe. Szintén a táblázatból számol.
 
+**Adatok javítása** (0.6.21-től): egy rendelést megnyitva az „Adatok javítása” gombbal a név, cím,
+irányítószám, település, telefon, e-mail, termék, ár, státusz és megjegyzés átírható. Mentéskor a program
+a Google-táblázat ugyanazon sorába írja (a Gmail-azonosító alapján keresi meg, így a sorrend változása nem
+gond), és a sor „kézzel javítva” jelölést kap. Minden javítás bekerül a `data\javitasok.jsonl` naplóba
+(régi → új érték, a hozzá tartozó átiratrészlet); ebből tanul a program a következő hívásoknál.
+Csak akkor működik, ha az agent fut.
+
+**Ugrás a hanganyagba**: az „Adat, amit érdemes pontosítani” tételek mellett ▶ m:ss gomb van, ami a
+felvételt arra a pontra tekeri, ahol az adott rész elhangzik (mint a döntő válasznál).
+
+**Claude-belépés figyelmeztetés**: ha a Claude nincs bejelentkezve (vagy lejárt), a felület tetején piros
+sáv jelenik meg „Bejelentkezés a Claude-ba” gombbal.
+
 **Élő nézet ügyfélnek** (előkészítve, alapból kikapcsolva): `dashboard.remote.enabled: true` mellett a
 felület kívülről csak felhasználónévvel és jelszóval nyílik meg, és ott csak megtekinthető (nincs
 Szünet/Ellenőrzés/Újrapróbálás, nincs napló). Az internetes elérés (alagút) még nincs beállítva.
