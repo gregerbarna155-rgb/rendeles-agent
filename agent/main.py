@@ -499,6 +499,7 @@ class Pipeline:
         self._tr_lock = threading.Lock()
         self._gmail_lock = threading.Lock()
         self._sink_lock = threading.Lock()
+        self._claude_down_until = 0.0  # ha a Claude nem érhető el (belépés/keret), addig nem dolgozunk fel
         self._pe_cache = {}  # message id -> ParsedEmail (a nagy sor miatt ne töltsük le körönként újra)
 
     def process(self, pe: ParsedEmail):
@@ -544,13 +545,23 @@ class Pipeline:
                 Path(path).unlink(missing_ok=True)
 
     def _handle(self, mid: str, pe: ParsedEmail):
+        from .extract import ClaudeUnavailable
         g = self.cfg["gmail"]
         max_att = self.cfg["runtime"].get("max_attempts", 3)
+        if time.time() < self._claude_down_until:
+            return
         try:
             self.process(pe)
             self.state.mark_ok(mid, pe.subject)
             with self._gmail_lock:
                 self.gmail.add_label(mid, g.get("processed_label"))
+        except ClaudeUnavailable as e:
+            # Nem a levél hibája: nem számít próbálkozásnak, a levél megvárja, míg a Claude újra elérhető.
+            wait = float(self.cfg["runtime"].get("claude_retry_minutes", 5))
+            if time.time() >= self._claude_down_until:
+                log.error("A Claude nem érhető el (%s) - %g perc múlva próbálom újra. Belépés: "
+                          "RendelesAgent.exe --claude-belepes", e, wait)
+            self._claude_down_until = time.time() + wait * 60
         except Exception as e:
             log.exception("Hiba a levél feldolgozásakor (%s, %s): %s", mid, pe.subject, e)
             self.state.mark_error(mid, pe.subject, e)
@@ -566,6 +577,8 @@ class Pipeline:
         subj_rx = re.compile(g["subject_regex"], re.I) if g.get("subject_regex") else None
         prio_rx = re.compile(g["priority_regex"], re.I) if g.get("priority_regex") else None
         cleanup_old_files(self.cfg)
+        if time.time() < self._claude_down_until:
+            return 0
         ids = self.gmail.search(build_query(g))
         new = [i for i in ids if self.state.should_process(i, max_att)]
         if new:
@@ -741,6 +754,7 @@ def main():
     ap.add_argument("--real-claude", action="store_true")
     ap.add_argument("--check", action="store_true", help="beállítások ellenőrzése")
     ap.add_argument("--nevteszt", action="store_true", help="név/cím javító MI kipróbálása kitalált eseteken")
+    ap.add_argument("--claude-belepes", action="store_true", help="Claude bejelentkezés ellenőrzése / indítása")
     ap.add_argument("--atiras", metavar="HANGFAJL", help="egy hangfájl átírása a mostani beállításokkal (kiírja)")
     args = ap.parse_args()
 
@@ -750,6 +764,12 @@ def main():
     load_api_key()
     if args.test:
         return run_test(cfg, args.real_claude)
+    if args.claude_belepes:
+        from .claude_auth import cli_login_check
+        rc = cli_login_check()
+        if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
+            input("\nNyomj Entert a bezáráshoz...")
+        sys.exit(rc)
     if args.atiras:
         from .transcribe import Transcriber
         print(Transcriber(cfg["transcription"]).transcribe(args.atiras))

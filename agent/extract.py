@@ -57,6 +57,14 @@ SYSTEM = (
 
 def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
     user = f"<atirat>\n{transcript}\n</atirat>"
+    try:
+        from .learn import status_examples
+        ex = status_examples()
+    except Exception:  # noqa: BLE001
+        ex = ""
+    if ex:
+        user += ("\n\n<korabbi_statusz_javitasok>\nA felhasználó korábban ezeket a státuszokat javította kézzel "
+                 f"(tanulj belőlük):\n{ex}\n</korabbi_statusz_javitasok>")
     if subject:
         user += f"\n\n<email_targy>\n{subject}\n</email_targy>"
     if email_text.strip():
@@ -118,6 +126,13 @@ def build_schema(fields: list) -> dict:
     }
     props.update({f["key"]: {"type": "string", "description": f.get("description", f.get("label", ""))}
                   for f in fields})
+    props["ellenorizendo_reszek"] = {
+        "type": "array",
+        "description": "A 'bizonytalan' és az egyeztetési ok tételei a felvétel helyével ([p:mm] az átiratból), "
+                       "hogy a felhasználó oda tudjon ugrani a hangfelvételben. Üres lista, ha nincs.",
+        "items": {"type": "object",
+                  "properties": {"mit": {"type": "string"}, "idopont": {"type": "string"}},
+                  "required": ["mit", "idopont"], "additionalProperties": False}}
     props["egyeztetes_oka"] = {"type": "string",
                                "enum": ["nincs", "cím hiányos", "átvétel kétes", "visszahívás/időpont",
                                         "ár/mennyiség", "egyéb"],
@@ -286,6 +301,45 @@ class EmailOnlyExtractor:
         return out
 
 
+import re as _re
+
+_UNAVAILABLE = _re.compile(r"not logged in|log ?in|/login|authenticat|oauth|token (has )?expired|usage limit|"
+                           r"rate.?limit|limit (reached|exceeded)|credit|quota|overloaded|nincs telep|"
+                           r"Nem találom a Claude", _re.I)
+
+
+class ClaudeUnavailable(RuntimeError):
+    """A Claude most nem érhető el (nincs belépve, elfogyott a keret...): a levél várjon, ne kerüljön be rossz sor."""
+
+
+class _LazyCli:
+    """ClaudeCliExtractor, ami a Claude Code-ot hívásonként keresi meg: ha közben telepítik, újraindítás nélkül is
+    működik. Ha nincs, ClaudeUnavailable-t dob (a levél vár), nem ír be csak-levél alapú sort."""
+
+    def __init__(self, cfg: dict):
+        self.cfg, self._x = cfg, None
+
+    def _get(self):
+        if self._x is None:
+            try:
+                self._x = ClaudeCliExtractor(self.cfg)
+            except RuntimeError as e:
+                raise ClaudeUnavailable(f"Nincs telepítve a Claude Code: {e}") from e
+        return self._x
+
+    def extract(self, *a):
+        return self._get().extract(*a)
+
+    def verify(self, *a):
+        return self._get().verify(*a)
+
+    def refine_models(self):
+        return self._get().refine_models()
+
+    def refine_ask(self, *a):
+        return self._get().refine_ask(*a)
+
+
 class FallbackExtractor:
     """Előbb az elsődleges kinyerőt próbálja, hiba esetén a levél alapú tartalékot."""
 
@@ -296,6 +350,9 @@ class FallbackExtractor:
         try:
             return self.primary.extract(transcript, email_text, subject)
         except Exception as e:
+            if isinstance(e, ClaudeUnavailable) or _UNAVAILABLE.search(str(e)):
+                if not self.primary.cfg.get("email_only_when_unavailable", False):
+                    raise ClaudeUnavailable(str(e)) from e
             log.warning("MI kinyerés nem sikerült (%s), csak a levélből töltöm ki", e)
             return self.fallback.extract(transcript, email_text, subject)
 
@@ -315,10 +372,5 @@ def make_extractor(cfg: dict):
     if prov == "email_only":
         return EmailOnlyExtractor(cfg)
     if prov in ("claude_code", "claude_cli"):
-        try:
-            prim = ClaudeCliExtractor(cfg)
-        except RuntimeError as e:
-            log.warning("%s -> csak a levélből töltöm ki az adatokat", e)
-            return EmailOnlyExtractor(cfg)
-        return FallbackExtractor(prim, EmailOnlyExtractor(cfg))
+        return FallbackExtractor(_LazyCli(cfg), EmailOnlyExtractor(cfg))
     return Extractor(cfg)
