@@ -40,10 +40,11 @@ def _parse_date(s: str):
             return datetime.strptime(s, fmt)
         except ValueError:
             pass
-    m = re.match(r"(\d{4})\D(\d{1,2})\D(\d{1,2})", s)
+    m = re.match(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?", s)
     if m:
         try:
-            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                            int(m.group(4) or 0), int(m.group(5) or 0))
         except ValueError:
             return None
     return None
@@ -163,7 +164,7 @@ class SheetSync:
         s = (search or "").lower().strip()
         res = []
         for it in items:
-            if since and (it["started_at"] or "") < since:
+            if since and it["started_at"] and it["started_at"] < since:  # dátum nélküli sor mindig látszik
                 continue
             if filt == "ellenorizendo" and not it["flagged"]:
                 continue
@@ -176,4 +177,6 @@ class SheetSync:
         res.sort(key=lambda x: (x["started_at"] or "", x["sheet_row"]), reverse=True)
         out["rows"] = res
         out["total"] = len(items)
+        dates = sorted(i["started_at"] for i in items if i["started_at"])
+        out["first"], out["last"] = (dates[0], dates[-1]) if dates else (None, None)
         return out

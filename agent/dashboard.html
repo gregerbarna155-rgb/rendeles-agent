@@ -191,7 +191,7 @@ details summary{cursor:pointer;color:var(--muted);font-weight:600}
 <main id="vRend" style="display:none">
   <section class="card">
     <div class="filters" id="ofilters" style="margin-bottom:8px">
-      <span class="seg" id="oper"><button data-d="0" class="on">Ma</button><button data-d="1">Tegnap óta</button><button data-d="7">7 nap</button><button data-d="30">30 nap</button><button data-d="">Mind</button></span>
+      <span class="seg" id="oper"><button data-d="0">Ma</button><button data-d="1">Tegnap óta</button><button data-d="7" class="on">7 nap</button><button data-d="30">30 nap</button><button data-d="">Mind</button></span>
       <span class="chip on" data-f="">Mind</span>
       <span class="chip" data-f="Kérte">Kérte</span>
       <span class="chip" data-f="Egyeztetni">Egyeztetni</span>
@@ -527,7 +527,7 @@ async function loadLog(){
 }
 
 // ---------- Rendelések nézet ----------
-let view="att", oDays="0", oFilter="", oSearch="", oKey="", ORD=[], OMETA={};
+let view="att", oDays="7", oFilter="", oSearch="", oKey="", ORD=[], OMETA={};
 const ROW_HIDE = new Set(["Checkbox","Gmail üzenetazonosító","Eredeti Gmail-tárgy","Hangfelvétel URL"]);
 function sinceFor(d){ if(d==="") return ""; const t=new Date(); t.setHours(0,0,0,0); t.setDate(t.getDate()-(+d));
   const p=n=>String(n).padStart(2,"0"); return `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`; }
@@ -604,7 +604,13 @@ function renderOrders(){
   renderOStats();
   const c={}; ORD.forEach(o=>c[o.statusz||"–"]=(c[o.statusz||"–"]||0)+1);
   $("#ocount").textContent = ORD.length ? `${ORD.length} ügyfél · ` + Object.entries(c).map(([k,v])=>`${k}: ${v}`).join(" · ") : "";
-  if(!ORD.length){ $("#olist").innerHTML=`<div class="card muted" style="text-align:center;padding:30px">Nincs a szűrésnek megfelelő rendelés.</div>`; return; }
+  if(!ORD.length){
+    let extra="";
+    if(OMETA.source==="sheet"){
+      extra = OMETA.total ? `<br>A táblázatban ${OMETA.total} sor van${OMETA.last?`, a legutóbbi dátuma: ${hhmm(OMETA.last)}`:""}. Válts a „Mind” időszakra, vagy töröld a keresést.`
+        : (OMETA.error ? "" : `<br>A táblázatban nem találtam rendelés-sort (a fejléc utáni sorok üresek).`);
+    }
+    $("#olist").innerHTML=`<div class="card muted" style="text-align:center;padding:30px">Nincs a szűrésnek megfelelő rendelés.${extra}</div>`; return; }
   let h="", lastDay="", openDay=false;
   ORD.forEach((o,i)=>{
     const day=(o.started_at||"").slice(0,10);
