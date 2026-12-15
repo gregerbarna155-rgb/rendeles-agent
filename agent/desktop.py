@@ -75,6 +75,8 @@ class App:
             os.chdir(ROOT)
             STATS.mode = "csak_felulet"
             STATS.open((cfg.get("runtime") or {}).get("state_db", "data/state.sqlite"), cfg)
+            from . import remote
+            remote.configure(cfg, ROOT)  # az ügyfél-link akkor is működjön, ha a feldolgozó nem fut
             dashboard.start(self.port, ROOT)
             log.info("Az agent nem fut: csak-megtekintő kiszolgáló indult")
         except Exception as e:  # noqa: BLE001
