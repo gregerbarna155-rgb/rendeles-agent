@@ -80,6 +80,7 @@ button:disabled{opacity:.45;cursor:default}
 .sd::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
 .sd.Kérte::before{background:var(--ok)} .sd.Elutasítja::before,.sd.hiba::before{background:var(--bad)}
 .sd.Bizonytalan::before,.sd.Egyeztetni::before{background:var(--warn)}
+.sd.Kérte{color:var(--ok);font-weight:600} .sd.Elutasítja,.sd.hiba{color:var(--bad)} .sd.Bizonytalan,.sd.Egyeztetni{color:var(--warn)}
 .tag{display:inline-block;font-size:11.5px;font-weight:600;padding:0 6px;border-radius:4px;border:1px solid var(--line);color:var(--muted);line-height:18px;white-space:nowrap}
 .tag.chk{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
 .tag.ret{color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 35%,transparent)}
@@ -253,7 +254,7 @@ details[open]>summary::before{transform:rotate(90deg)}
     <section class="panel">
       <div class="ph"><h2>Hívások</h2></div>
       <div class="toolbar">
-        <span class="seg" id="filters"><button data-f="" class="on">Mind</button><button data-f="Kérte">Kérte</button><button data-f="Egyeztetni">Egyeztetni</button><button data-f="Bizonytalan">Bizonytalan</button><button data-f="Elutasítja">Elutasítja</button><button data-f="ellenorizendo">Ellenőrizendő</button><button data-f="hiba">Hiba</button></span>
+        <span class="seg" id="filters"><button data-f="" class="on">Mind</button><button data-f="Kérte">Kérte</button><button data-f="Egyeztetni">Egyeztetni</button><button data-f="Bizonytalan">Bizonytalan</button><button data-f="Elutasítja">Elutasítja</button><button data-f="ellenorizendo">Adat pontosítandó</button><button data-f="hiba">Hiba</button></span>
         <span class="spacer"></span>
         <input type="search" id="search" placeholder="Keresés név, település, cím szerint">
       </div>
@@ -275,7 +276,7 @@ details[open]>summary::before{transform:rotate(90deg)}
     <section class="panel">
       <div class="toolbar" id="ofilters">
         <span class="seg" id="oper"><button data-d="0">Ma</button><button data-d="1">Tegnap óta</button><button data-d="7" class="on">7 nap</button><button data-d="30">30 nap</button><button data-d="">Mind</button></span>
-        <span class="seg" id="ostat"><button data-f="" class="on">Mind</button><button data-f="Kérte">Kérte</button><button data-f="Egyeztetni">Egyeztetni</button><button data-f="Bizonytalan">Bizonytalan</button><button data-f="Elutasítja">Elutasítja</button><button data-f="ellenorizendo">Ellenőrizendő</button></span>
+        <span class="seg" id="ostat"><button data-f="" class="on">Mind</button><button data-f="Kérte">Kérte</button><button data-f="Egyeztetni">Egyeztetni</button><button data-f="Bizonytalan">Bizonytalan</button><button data-f="Elutasítja">Elutasítja</button><button data-f="ellenorizendo">Adat pontosítandó</button></span>
         <span class="spacer"></span>
         <input type="search" id="osearch" placeholder="Keresés név, telefon, település, cím szerint">
         <button id="btnCsv" title="A szűrt lista letöltése Excelben megnyitható fájlként">Letöltés (Excel)</button>
@@ -344,6 +345,16 @@ function ago(iso){ if(!iso) return "–"; const d=new Date(iso); if(isNaN(d)) re
   if(days<=0) return "ma"; if(days===1) return "tegnap"; if(days<30) return days+" napja"; return hhmm(iso); }
 function until(iso){ const s=(new Date(iso)-Date.now())/1000; return s>0 ? longDur(s)+" múlva" : "most"; }
 function toast(t){ const e=$("#toast"); e.textContent=t; e.classList.add("show"); clearTimeout(window._tt); window._tt=setTimeout(()=>e.classList.remove("show"),2200); }
+function chkAreas(t){ t=String(t||"").toLowerCase(); const a=[];
+  if(/név|nev\b/.test(t)) a.push("név");
+  if(/utca|út\b|házszám|cím|irányítószám|település|emelet|ajtó/.test(t)) a.push("cím");
+  if(/termék|darab|csomag|ár\b/.test(t)) a.push("termék");
+  if(/átvétel|szállítás|időpont/.test(t)) a.push("átvétel");
+  return a; }
+function chkTag(o){ if(!o.flagged) return "";
+  const a=chkAreas(o.bizonytalan||o.megjegyzes);
+  const lbl = a.length ? "pontosítani: "+a.join(", ") : "adatot pontosítani";
+  return ` <span class="tag chk" title="${esc(o.bizonytalan||"A felvételen nem volt egyértelmű minden adat.")}">${lbl}</span>`; }
 function stKey(r){ return r.result==="hiba" ? "hiba" : (STATUSES.includes(r.statusz) ? r.statusz : ""); }
 function stBadge(r){ return `<span class="sd ${stKey(r)}">${esc(r.result==="hiba" ? "Hiba" : (r.statusz || "–"))}</span>`; }
 function kpi(v,l,s,cls,f){ return `<div class="kpi ${f!=null?"click":""}" ${f!=null?`data-f="${esc(f)}"`:""}><div class="l">${l}</div><div class="v ${cls||""}">${v}</div>${s?`<div class="s">${s}</div>`:""}</div>`; }
@@ -460,7 +471,7 @@ function renderTiles(){
     kpi(nf.format(P.kerte), "Kérte", P.ok?`${rate}% a hívásokból`:"&nbsp;", "ok", "Kérte") +
     kpi(nf.format(P.elutasitja), "Elutasítja", "&nbsp;", "", "Elutasítja") +
     kpi(nf.format(P.bizonytalan+P.egyeztetni), "Egyeztetni / bizonytalan", `${P.egyeztetni} / ${P.bizonytalan}`, (P.bizonytalan+P.egyeztetni)?"warn":"", "Egyeztetni") +
-    kpi(nf.format(P.ellenorizendo), "Ellenőrizendő", "adat vagy döntés", "", "ellenorizendo") +
+    kpi(nf.format(P.ellenorizendo), "Adat pontosítandó", "név vagy cím bizonytalan", "", "ellenorizendo") +
     kpi(nf.format(P.hiba), "Hiba", "nem sikerült feldolgozni", P.hiba?"bad":"", "hiba") +
     kpi(dur(P.avg_total), "Átlagos feldolgozás", `átírás ${dur(P.avg_atiras)}, MI ${dur(P.avg_kinyeres)}`, "", null) +
     kpi(nf.format(S.summary.utolso_ora), "Utolsó órában", P.avg_total?`kapacitás ≈ ${Math.floor(3600/P.avg_total)}/óra`:"&nbsp;", "", null);
@@ -505,7 +516,7 @@ async function loadRows(append){
   if(!append) lastRowsKey=key;
   const html = rows.map(r=>`<tr class="r" data-id="${esc(r.message_id)}">
     <td class="num" style="white-space:nowrap">${hhmm(r.started_at)}</td>
-    <td>${esc(r.vevo_nev||r.email_name||"–")}${r.flagged?' <span class="tag chk" title="Ellenőrizendő">ellenőrizni</span>':""}</td>
+    <td>${esc(r.vevo_nev||r.email_name||"–")}${chkTag(r)}</td>
     <td>${esc([r.iranyitoszam,r.telepules].filter(Boolean).join(" "))}</td>
     <td>${esc(r.termek||"")}</td>
     <td>${stBadge(r)}</td>
@@ -528,7 +539,7 @@ async function openCall(id){
   $("#dSub").textContent = c.subject||"";
   const f = (l,v)=> v ? `<div>${l}</div><div>${esc(v)}</div>` : "";
   let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px">${stBadge(c)}
-      ${c.flagged?'<span class="tag chk">ellenőrizendő</span>':""}
+      ${chkTag(c)}
       <span class="muted small">${hhmm(c.started_at)} · feldolgozás ${dur(c.t_total)}${c.cost_usd?" · "+usd(c.cost_usd)+" ("+tok(c.in_tokens+c.cache_read+c.cache_write)+" + "+tok(c.out_tokens)+" token)":""}</span>
       ${c.result==="hiba"&&!S?.live?.viewer?`<span class="spacer"></span><button id="btnRetry">Újrapróbálás</button>`:""}</div>`;
   if(c.error) h += `<div class="box bad"><b>Hiba:</b> ${esc(c.error)}</div>`;
@@ -539,7 +550,7 @@ async function openCall(id){
       <div class="quote ${cls}">${kerdes?`<div class="muted">„${esc(kerdes)}”</div>`:""}${valasz?`<div><b>Ügyfél: „${esc(valasz)}”</b></div>`:""}
       <div class="m">Jelentése: ${esc(d.valasz_jelentese||"–")}${d._ellenorzes?` · 2. ellenőrzés: ${esc(d._ellenorzes.dontes||"")}${d._ellenorzes.indoklas&&d._ellenorzes.dontes!=="igen"?", "+esc(d._ellenorzes.indoklas):""}`:""}</div></div>`;
   }
-  if(c.bizonytalan) h += `<div class="box warn"><b>Ellenőrizni:</b> ${esc(c.bizonytalan)}</div>`;
+  if(c.bizonytalan) h += `<div class="box warn"><b>Adat, amit érdemes pontosítani</b> (a rendelés ettől még érvényes): ${esc(c.bizonytalan)}</div>`;
   h += `<h3>Kinyert adatok</h3><div class="fields">
     ${f("Név", c.vevo_nev)}${f("Név a levélben", c.email_name)}${f("Irányítószám", c.iranyitoszam)}${f("Település", c.telepules)}
     ${f("Cím", c.cim)}${f("Termék", c.termek)}${f("Ár", c.ar)}${f("Megjegyzés", c.megjegyzes)}
@@ -641,7 +652,7 @@ function renderOrders(){
     const tel=o.telefon||rowVal(o,/telefon/i), e=o.elozmeny;
     h+=`<tr class="r" data-i="${i}">
       <td class="num" style="white-space:nowrap">${/T\d\d:\d\d/.test(o.started_at||"")&&!/T00:00/.test(o.started_at)?new Date(o.started_at).toLocaleTimeString("hu-HU",{hour:"2-digit",minute:"2-digit"}):""}</td>
-      <td><b style="font-weight:600">${esc(oName(o))}</b>${e&&e.hivasok>1?` <span class="tag ret" title="Visszatérő ügyfél: ${e.hivasok} hívás, ${e.rendelesek} rendelés">${e.hivasok} hívás</span>`:""}${o.flagged?' <span class="tag chk">ellenőrizni</span>':""}</td>
+      <td><b style="font-weight:600">${esc(oName(o))}</b>${e&&e.hivasok>1?` <span class="tag ret" title="Visszatérő ügyfél: ${e.hivasok} hívás, ${e.rendelesek} rendelés">${e.hivasok} hívás</span>`:""}${chkTag(o)}</td>
       <td class="num" style="white-space:nowrap">${esc(fmtPhone(tel))}</td>
       <td>${esc(oAddr(o))}</td>
       <td>${esc(o.termek||"")}</td>
@@ -654,10 +665,10 @@ function openOrder(o){
   const tel=o.telefon||rowVal(o,/telefon/i), addr=oAddr(o), megj=oMegj(o), d=o.dontes||{}, email=rowVal(o,/e-?mail/i), e=o.elozmeny||{};
   $("#dTitle").textContent=oName(o); $("#dSub").textContent=[hhmm(o.started_at), o.sheet_row?o.sheet_row+". sor a táblázatban":""].filter(Boolean).join(" · ");
   const fr=(l,v,c)=>v?`<div>${l}</div><div>${esc(v)}${c?` <button class="cp" data-c="${esc(c)}">másolás</button>`:""}</div>`:"";
-  let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px">${stBadge({statusz:o.statusz})}${o.flagged?'<span class="tag chk">ellenőrizendő</span>':""}</div>`;
+  let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px">${stBadge({statusz:o.statusz})}${chkTag(o)}</div>`;
   if(d.ugyfel_valasza){ const cls=(d.valasz_jelentese==="igen"&&o.statusz==="Kérte")?"ok":d.valasz_jelentese==="nem"?"bad":"warn";
     h+=`<h3>Döntő válasz</h3><div class="quote ${cls}">${d.operator_kerdes?`<div class="muted">„${esc(d.operator_kerdes)}”</div>`:""}<div><b>Ügyfél${d.valasz_idopont?" ["+esc(d.valasz_idopont)+"]":""}: „${esc(d.ugyfel_valasza)}”</b></div></div>`; }
-  if(o.bizonytalan) h+=`<div class="box warn"><b>Ellenőrizni:</b> ${esc(o.bizonytalan)}</div>`;
+  if(o.bizonytalan) h+=`<div class="box warn"><b>Adat, amit érdemes pontosítani</b>${o.statusz==="Kérte"?" (a rendelés ettől még érvényes)":""}: ${esc(o.bizonytalan)}</div>`;
   h+=`<h3>Rendelés</h3><div class="fields">${fr("Név",oName(o),oName(o))}${fr("Telefon",fmtPhone(tel),fmtPhone(tel))}${fr("Cím",addr,addr)}${fr("E-mail",email,email)}
     ${fr("Termék",o.termek)}${fr("Ár",fmtPrice(o.ar||rowVal(o,/^Ár$/)))}${fr("Megjegyzés",megj)}${fr("Felvétel hossza",o.audio_seconds?dur(o.audio_seconds):"")}</div>`;
   h+=`<div class="acts">${o.message_id?`<button class="primary" data-open="${esc(o.message_id)}">Felvétel és átirat</button>`:""}
