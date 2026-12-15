@@ -215,7 +215,7 @@ def _use_verified_quotes(data: dict, transcript: str, v: dict):
                 data["valasz_idopont"] = v["valasz_idopont"]
 
 
-def _status_guard(data: dict):
+def _status_guard(data: dict, cfg: dict = None):
     """'Kérte' csak bizonyított igen esetén: az operátor rendelési kérdése és az ügyfél igenje szó szerint
     elhangzott, a független második ellenőrzés is igent mond, és az átvételi kérdésre is van válasz.
     Ha minden rendben van, és csak a modell gondolta hiányosnak a (valójában teljes) címet: Kérte."""
@@ -238,8 +238,15 @@ def _status_guard(data: dict):
         data["bizonytalan"] = ""
         return
     oka = str(data.get("egyeztetes_oka", "") or "").lower()
-    # A modell csak a cím miatt tette Egyeztetnire, de a cím (a javítás után) teljes -> elbírálás Kérteként
-    if st.lower() == "egyeztetni" and oka == "cím hiányos" and _address_complete(data):
+    rules = (cfg or {}).get("rules") or {}
+    v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
+    ar_ok = bool(v_ar and ar and v_ar == ar and not str(v.get("ar_ellentmondas", "") or "").strip())
+    # A modell olyan ok miatt tette Egyeztetnire, ami valójában rendben van -> elbírálás Kérteként
+    # (utána ugyanazok a szigorú Kérte-feltételek jönnek: idézetek, második ellenőrzés, átvétel, ár, cím).
+    if st.lower() == "egyeztetni" and (
+            (oka == "cím hiányos" and _address_complete(data))
+            or (oka == "ár/mennyiség" and ar_ok)
+            or (oka == "visszahívás/időpont" and rules.get("callback_is_kerte", False))):
         st = "Kérte"
         data["statusz"] = st
         data["megjegyzes"] = _strip_addr_notes(str(data.get("megjegyzes", "")))
@@ -271,7 +278,6 @@ def _status_guard(data: dict):
         _add_note(data, "az átvételi kérdésre nincs válasz a felvételen")
         return
     # Ár / csomag: a független ellenőrzés szerinti végső ár
-    v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
     ellent = str(v.get("ar_ellentmondas", "") or "").strip()
     if (v_ar and ar and v_ar != ar) or ellent:
         data["statusz"] = "Egyeztetni"
@@ -293,8 +299,13 @@ def _status_guard(data: dict):
 
 
 def _price_guard(data: dict, email_text: str):
-    """Ha a felvétel szerinti ár eltér a VCC levél 'Értékesítési ár'-ától, a rendelést egyeztetni kell."""
+    """Ha a felvétel szerinti ár eltér a VCC levél 'Értékesítési ár'-ától, a rendelést egyeztetni kell -
+    kivéve, ha a független második ellenőrzés ugyanazt a végső árat hallotta (pl. elfogadott dupla csomag)."""
     if not data.get("van_rendeles", True) or str(data.get("statusz", "")).lower() != "kérte":
+        return
+    v = data.get("_ellenorzes") or {}
+    if (_digits(v.get("vegleges_ar")) and _digits(v.get("vegleges_ar")) == _digits(data.get("ar"))
+            and not str(v.get("ar_ellentmondas", "") or "").strip()):
         return
     m = re.search(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si\s+[aá]r\s*:\s*([\d .]+)", email_text or "", re.I)
     lev = re.sub(r"\D", "", m.group(1)) if m else ""
@@ -321,7 +332,7 @@ def _dedupe_notes(parts: list) -> str:
 
 def apply_validation(cfg, data: dict, email_text: str) -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
-    _status_guard(data)
+    _status_guard(data, cfg)
     _price_guard(data, email_text)
     if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
         from .validate import validate
