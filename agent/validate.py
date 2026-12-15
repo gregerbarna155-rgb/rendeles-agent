@@ -35,11 +35,30 @@ Lajcsi Lali Bandi Andris Tomi Tomika Pali Palika Peti Gabi Zoli Zolika Tibi Robi
 Matyi Imi Karcsi Béci Jenci Öcsi Bözsi Manci Mancika Juci Jucika Kati Katica Kata
 Erzsi Erzsike Marika Mari Mariska Zsuzsa Zsuzsi Ili Ilike Ica Icus Évi Évike Teri Terike Rózsi Rozi Juli Julcsi
 Margó Manyi Annus Panni Klári Gizi Gizike Magdi Magdika Edus Ági Ágika Kriszti Szilvi Moni Niki
-Ani Eszti Pötyi Jolika Bori Vali Valika Irénke Piri Etus Teca Teci""".split())
+Ancsa Ancsi Bea Kriszta Reni Ani Eszti Pötyi Jolika Bori Vali Valika Irénke Piri Etus Teca Teci""".split())
 
-# Ennyire kell hasonlítania az elhallott keresztnévnek a gyakori névhez, hogy magától kijavítsuk
-# (Inre -> Imre 0,75; Erszébet -> Erzsébet 0,88). Ennél kevésbé hasonlónál csak javaslatot írunk.
+# Elhallott keresztnév automatikus javítása a gyakori névre, ha egyértelmű:
+# - nagyon hasonló (legalább AUTOFIX_RATIO, pl. Inre -> Imre 0,75; Erszébet -> Erzsébet 0,88), vagy
+# - elég hasonló (legalább AUTOFIX_MIN) ÉS jóval jobban hasonlít rá, mint bármelyik másik gyakori névre
+#   (AUTOFIX_MARGIN), pl. Kirenc -> Ferenc (0,67, a következő Bence 0,55), Tibó -> Tibor.
+# Ha két név is szóba jön (pl. Ancsa: Anna 0,67 / Antal 0,6), nem cseréli, hanem javaslatot ír.
+# A jegyzékben szereplő (valódi) nevekhez és a becenevekhez nem nyúl.
 AUTOFIX_RATIO = 0.75
+AUTOFIX_MIN = 0.6
+AUTOFIX_MARGIN = 0.1
+
+
+def best_common(base: str):
+    """(legjobb gyakori név, hasonlóság) ha a javítás egyértelmű, különben (None, legjobb hasonlóság)."""
+    scored = sorted(((difflib.SequenceMatcher(None, base, c).ratio(), c) for c in dict.fromkeys(COMMON)),
+                    reverse=True)
+    if not scored:
+        return None, 0.0
+    r1, c1 = scored[0]
+    r2 = scored[1][0] if len(scored) > 1 else 0.0
+    if r1 >= AUTOFIX_RATIO or (r1 >= AUTOFIX_MIN and r1 - r2 >= AUTOFIX_MARGIN):
+        return c1, r1
+    return None, r1
 
 
 def _data_dir() -> Path:
@@ -186,8 +205,8 @@ def _fix_given_names(data: dict, notes: list, email_text: str = ""):
         if base in _NAMES or base in BECENEVEK or w.lower() in em_words:
             known += 1  # ismert név, becenév, vagy a VCC levélben is pontosan így áll
             continue
-        cands = (difflib.get_close_matches(base, COMMON, n=1, cutoff=AUTOFIX_RATIO)
-                 or difflib.get_close_matches(base, list(_NAMES), n=1, cutoff=0.85))
+        best, _ = best_common(base)
+        cands = [best] if best else difflib.get_close_matches(base, list(_NAMES), n=1, cutoff=0.85)
         if cands:
             c = cands[0]
             if suffix and c[-1:] in "ae":  # Géza + né -> Gézáné
