@@ -537,6 +537,15 @@ def claude_limit_pause(cfg, now=None):
     return best
 
 
+def _user_paused():
+    """A kezelőfelület Szünet gombja (STATS.paused); a felület nélkül mindig False."""
+    try:
+        from .stats import STATS
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(getattr(STATS, "paused", False))
+
+
 def _set_stats(**kw):
     try:
         from .stats import STATS
@@ -690,7 +699,7 @@ class Pipeline:
         # Csak a következő adagot töltjük le (a Gmail percenkénti korlátja miatt nem az egész sort)
         todo, fetched = [], 0
         for mid in order:
-            if _stop or len(todo) >= batch or fetched >= batch * 4:
+            if _stop or _user_paused() or len(todo) >= batch or fetched >= batch * 4:
                 break
             fetched += 1
             pe = self._pe_cache.get(mid)
@@ -714,7 +723,7 @@ class Pipeline:
 
         def job(item):
             mid, pe = item
-            if _stop:
+            if _stop or _user_paused():  # Szünet után új hívásba már nem kezd bele
                 return
             with self._sink_lock:
                 done = hasattr(self.sink, "contains") and self.sink.contains(mid)
@@ -966,6 +975,8 @@ def main():
     signal.signal(signal.SIGTERM, _handle_stop)
     STATS.version = app_version()
     STATS.open(cfg["runtime"]["state_db"], cfg)
+    if STATS.paused:
+        log.info("Szüneteltetve indul (a Szünet gomb a legutóbbi futáskor be volt kapcsolva); Folytatás a kezelőfelületen.")
     dcfg = cfg.get("dashboard") or {}
     if dcfg.get("enabled", True):
         from . import dashboard, remote

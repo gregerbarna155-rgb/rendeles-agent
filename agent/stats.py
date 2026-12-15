@@ -97,8 +97,32 @@ class Stats:
         self._meta = {}  # Gmail fejlécek gyorsítótára (azonosító -> tárgy, feladó, dátum)
 
     # ---------- adatbázis ----------
+    def _pause_file(self):
+        return Path(self._db_path).parent / "szunet.json" if getattr(self, "_db_path", None) else None
+
+    def set_paused(self, value: bool, by: str = "felulet"):
+        """Szünet be/ki; fájlba is menti, így újraindítás / frissítés után is megmarad."""
+        self.paused = bool(value)
+        f = self._pause_file()
+        if f:
+            try:
+                f.write_text(json.dumps({"paused": self.paused, "ts": _now(), "by": by}, ensure_ascii=False),
+                             encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _restore_pause(self):
+        f = self._pause_file()
+        try:
+            if f and f.exists():
+                self.paused = bool(json.loads(f.read_text(encoding="utf-8")).get("paused"))
+        except Exception:  # noqa: BLE001
+            pass
+
     def open(self, path: str, cfg: dict = None):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._db_path = path
+        self._restore_pause()
         self.cfg = cfg or {}
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self.db.row_factory = sqlite3.Row

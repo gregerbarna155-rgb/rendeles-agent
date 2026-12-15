@@ -342,10 +342,10 @@ class Handler(BaseHTTPRequestHandler):
         if STATS.mode != "agent" and u.path != "/api/limits":
             return self._send(409, {"error": "Az agent nem fut, ezért ez a gomb most nem működik."})
         if u.path == "/api/pause":
-            STATS.paused = True
+            STATS.set_paused(True)
             log.info("Szüneteltetve a kezelőfelületről")
         elif u.path == "/api/resume":
-            STATS.paused = False
+            STATS.set_paused(False)
             STATS.poll_now.set()
             log.info("Folytatás a kezelőfelületről")
         elif u.path == "/api/poll":
