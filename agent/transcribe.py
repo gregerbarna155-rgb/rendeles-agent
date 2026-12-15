@@ -146,9 +146,16 @@ class Transcriber:
         if hot:
             log.info("Kulcsszavak a levélből: %s", hot)
             prompt = f"{prompt} Ügyfél: {hot}."
+        # Telefonhang: az ügyfél gyakran halkabb, mint a robot/operátor. Az alapértelmezett VAD (0,5) ilyenkor
+        # ügyfél-válaszokat vághat ki, ezért érzékenyebb beállítás; condition_on_previous_text=False, hogy egy
+        # félrehallás ne vigye tovább/ne nyelje el a következő mondatokat.
+        vad = {"threshold": self.cfg.get("vad_threshold", 0.25),
+               "min_silence_duration_ms": self.cfg.get("vad_min_silence_ms", 1000),
+               "speech_pad_ms": self.cfg.get("vad_speech_pad_ms", 600)}
         segments, info = self._local_model().transcribe(
-            str(path), language=lang, vad_filter=True, beam_size=5,
-            initial_prompt=prompt or None)
+            str(path), language=lang, vad_filter=self.cfg.get("vad_filter", True), vad_parameters=vad,
+            beam_size=5, initial_prompt=prompt or None,
+            condition_on_previous_text=self.cfg.get("condition_on_previous_text", False))
         ts = self.cfg.get("timestamps", True)
         lines = []
         for s in segments:  # a szegmensek menet közben készülnek el -> haladás jelzése

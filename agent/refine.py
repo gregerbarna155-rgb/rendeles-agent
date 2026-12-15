@@ -37,6 +37,10 @@ REFINE_SYSTEM = (
     "Szekeres, Bak, Rigó, Kun) egy-két hangban tér el, és a levél sem mond mást, azt válaszd. Ha a levél Név "
     "mezője és a felvétel HASONLÓ hangzású nevet ad, a levél helyesírását vedd. Ha egyértelműen MÁS embert "
     "(más vezetéknevet) ad, a felvétel dönt, és ezt jelöld.\n"
+    "- Ritka írásmód helyett a gyakorit válaszd ('Kellemen' -> Kelemen, 'Horvát' -> Horváth), hacsak a levél "
+    "nem kifejezetten a ritkát írja. A levél CÍM-szavait (pl. 'Borbála tér') soha ne vedd át a névbe; ha az "
+    "átiratban a név egy része torz ('Bordás Cervébe'), a hangzás alapján a legvalószínűbb nevet add meg "
+    "('Bordás Erzsébet'), és ha így sem biztos, jelöld.\n"
     "- A levél Név mezőjében néha nem név áll (az operátor beszédfoszlányt gépelt be, pl. 'bocsánat hogy nem', "
     "'knapp szerintem ja'): ilyenkor hagyd figyelmen kívül, NE jelöld.\n"
     "CÍM:\n"
@@ -59,8 +63,10 @@ REFINE_SYSTEM = (
     "szövegből a NEM név/cím jellegű tételeket (pl. átvétel, időpont, ár, 'RENDELÉS NEM BIZTOS') változatlanul "
     "hagyd meg. Formátum: mezőnként pár szó, pontosvesszővel, kérdőjel nélküli állítás (pl. 'házszám: "
     "felvételen 12, levélben 21').\n"
-    "'biztos': legyél őszinte; ha bármely név- vagy címrészletben tippeltél, hamis (ilyenkor egy erősebb "
-    "modell újra megnézi). "
+    "'biztos': legyél őszinte; ha bármely név- vagy címrészletben tippeltél, hamis. 'erosebb_segitene': igaz, "
+    "ha a kétség a meglévő szövegekből több gondolkodással feloldható lenne (pl. két hasonló olvasat közül kell "
+    "választani); hamis, ha az adat egyszerűen nincs meg (nem hangzott el, érthetetlen, és a levélben sincs) - "
+    "ilyenkor egy erősebb modell sem segít. "
     "A 'javitasok' mezőbe röviden sorold fel, mit javítottál és miből (naplózáshoz). Ne találj ki adatot, ami "
     "egyik forrásban sincs."
 )
@@ -77,12 +83,14 @@ REFINE_SCHEMA = {
         "cim": {"type": "string", "description": "Közterület neve, jellege, házszám, emelet/ajtó; település nélkül"},
         "javitasok": {"type": "string"},
         "bizonytalan": {"type": "string"},
+        "erosebb_segitene": {"type": "boolean",
+                             "description": "Igaz, ha egy okosabb modell a meglévő szövegekből fel tudná oldani a kétséget"},
         "biztos": {"type": "boolean",
                    "description": "Igaz, ha a név és a cím MINDEN része biztosan helyes (nincs név/cím jellegű "
                                   "ellenőrizendő tétel). Hamis, ha bármelyikben bizonytalan vagy."},
     },
     "required": ["gondolatmenet", "vevo_nev", "iranyitoszam", "telepules", "cim", "javitasok", "bizonytalan",
-                 "biztos"],
+                 "erosebb_segitene", "biztos"],
     "additionalProperties": False,
 }
 
@@ -123,7 +131,7 @@ def refine(ex, transcript: str, email_text: str, data: dict) -> dict:
     for i, model in enumerate(models):
         out = ex.refine_ask(REFINE_SYSTEM, user, REFINE_SCHEMA, model)
         out["_modell"] = model or ""
-        if out.get("biztos") is True:
+        if out.get("biztos") is True or out.get("erosebb_segitene") is False:
             break
         if i + 1 < len(models):
             log.info("Név/cím: %s nem biztos (%s), továbbadom: %s", model, out.get("bizonytalan", ""), models[i + 1])

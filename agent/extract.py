@@ -38,7 +38,15 @@ SYSTEM = (
     "mezőbe csak a ténylegesen ellenőrizendő adat kerüljön, mezőnként pár szóval, pontosvesszővel "
     "elválasztva (pl. 'vezetéknév: Radnódi?; házszám hiányzik'). Ne idézz érthetetlen átirat-részletet, "
     "ne magyarázz. Ne jelezd, hogy a telefonszám vagy e-mail nem hangzott el: a telefonszám a levélből "
-    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'operator_kerdes' mezőbe másold ki szó szerint az operátor/robot RENDELÉSI kérdését (pl. 'amennyiben küldhetem önnek a csomagot, erősítse meg igennel'; nem a bővítési ajánlatot), a 'valasz_idopont' mezőbe a válasz [p:mm] idejét, az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. A bővítési ajánlat (több darab) elutasítása NEM vonja vissza az alaprendelést: ilyenkor az alaprendelés termékét és árát írd be. Hiányzó/hiányos cím vagy házszám mellett, ha a rendelés megvan: 'Egyeztetni' (a megjegyzésbe: cím egyeztetése). Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres."
+    "jön, az e-mail pedig általában nincs. Ha minden adat rendben van, a 'bizonytalan' maradjon üres. ELŐSZÖR az 'operator_kerdes' mezőbe másold ki szó szerint az operátor/robot RENDELÉSI kérdését (pl. 'amennyiben küldhetem önnek a csomagot, erősítse meg igennel'; nem a bővítési ajánlatot), a 'valasz_idopont' mezőbe a válasz [p:mm] idejét, az 'ugyfel_valasza' mezőbe másold ki szó szerint (javítás nélkül) az ügyfél döntő válaszát (ne az operátor kérdését), és a 'valasz_jelentese' mezőben döntsd el: igen / nem / nem egyértelmű. A státusz ehhez igazodjon: 'nem' -> Elutasítja és van_rendeles hamis; 'nem egyértelmű' -> Bizonytalan; 'Kérte' csak 'igen' esetén lehet. A bővítési ajánlat (több darab) elutasítása NEM vonja vissza az alaprendelést: ilyenkor az alaprendelés termékét és árát írd be. Hiányzó/hiányos cím vagy házszám mellett, ha a rendelés megvan: 'Egyeztetni' (a megjegyzésbe: cím egyeztetése). Elutasításnál és ha nincs szállítási cím, a 'bizonytalan' maradjon üres. "
+    "OPERÁTOR KÉRDÉS: az 'operator_kerdes' a RENDELÉSI kérdés szó szerint, ahogy az átiratban áll (tipikusan az "
+    "első 'amennyiben küldhetem önnek a csomagot, erősítse meg igennel'), NEM az átvételi kérdés ('számíthatunk "
+    "rá, hogy átveszi?') és nem a bővítési ajánlat; ne fogalmazd át, ne találj ki kérdést; a 'valasz_idopont' az "
+    "erre adott válasz [p:mm] ideje. TERMÉK ÉS ÁR: a VÉGSŐ, az ügyfél által utoljára elfogadott csomag számít. Ha "
+    "az ügyfél előbb elutasít egy bővítést, de a hívás végén az operátor mégis a nagyobb csomaggal zár, és az "
+    "ügyfél nem mond ellent, az ellentmondásos: 'Egyeztetni', egyeztetes_oka 'ár/mennyiség'. EGYEZTETÉS OKA: "
+    "'cím hiányos' csak akkor, ha az irányítószám, a település, a közterület vagy a házszám TÉNYLEG hiányzik "
+    "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre."
 )
 
 
@@ -65,7 +73,12 @@ VERIFY_SYSTEM = (
     "'nem', ha a rendelési kérdésre nemet mondott (és utána sem mondott igent), vagy kifejezetten "
     "visszamondta a rendelést. 'nem egyértelmű' csak akkor, ha valóban nem dönthető el, hogy kéri-e (pl. "
     "kitérő válasz, 'majd meglátom', 'nem tudok menni', 'meg kell kérdeznem'). Udvariassági 'igen' (pl. 'hall "
-    "engem? - igen') nem számít. Az idézeteket szó szerint, javítás nélkül másold ki."
+    "engem? - igen') nem számít. Az idézeteket szó szerint, javítás nélkül másold ki, pontosan úgy, ahogy az "
+    "átiratban állnak. Az 'atveteli_valasz' csak akkor töltsd ki, ha az ügyfél válasza az átvételi kérdésre "
+    "TÉNYLEG szerepel az átiratban (ha a felvétel a kérdés közben ér véget, vagy a válasz nem hallható, üres). "
+    "A 'vegleges_ar' az utoljára elfogadott csomag teljes ára forintban, csak számjegyekkel (pl. 9990, 17990); "
+    "ha a hívás végén az operátor más csomaggal/árral zár, mint amit az ügyfél elfogadott, írd le az "
+    "'ar_ellentmondas' mezőbe röviden, különben üres."
 )
 VERIFY_SCHEMA = {
     "type": "object",
@@ -76,8 +89,11 @@ VERIFY_SCHEMA = {
         "valasz_idopont": {"type": "string", "description": "A válasz [p:mm] időpontja"},
         "dontes": {"type": "string", "enum": ["igen", "nem", "nem egyértelmű"]},
         "indoklas": {"type": "string", "description": "Egy rövid mondat, ha nem 'igen'"},
+        "vegleges_ar": {"type": "string", "description": "Az elfogadott csomag teljes ára Ft-ban, csak számjegyek"},
+        "ar_ellentmondas": {"type": "string", "description": "Ellentmondás a csomag/ár körül, ha van; különben üres"},
     },
-    "required": ["operator_kerdes", "ugyfel_valasza", "atveteli_valasz", "valasz_idopont", "dontes", "indoklas"],
+    "required": ["operator_kerdes", "ugyfel_valasza", "atveteli_valasz", "valasz_idopont", "dontes", "indoklas",
+                 "vegleges_ar", "ar_ellentmondas"],
     "additionalProperties": False,
 }
 
@@ -97,6 +113,10 @@ def build_schema(fields: list) -> dict:
     }
     props.update({f["key"]: {"type": "string", "description": f.get("description", f.get("label", ""))}
                   for f in fields})
+    props["egyeztetes_oka"] = {"type": "string",
+                               "enum": ["nincs", "cím hiányos", "átvétel kétes", "visszahívás/időpont",
+                                        "ár/mennyiség", "egyéb"],
+                               "description": "Csak 'Egyeztetni' státusznál: a fő ok. Egyébként 'nincs'."}
     props["van_rendeles"] = {"type": "boolean",
                              "description": "Igaz, ha a hívásban ténylegesen rendelés történt (valasz_jelentese = igen)"}
     props["bizonytalan"] = {"type": "string",
