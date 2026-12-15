@@ -50,8 +50,8 @@ def _sheet_value(field, v):
     return v
 
 
-def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dict) -> dict:
-    """changes: {mező: új érték}; old: a felületen látott régi értékek (ellenőrzéshez és a naplóhoz)."""
+def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dict, forras: str = "felulet") -> dict:
+    """forras: felulet (a gépen, Barna) | ugyfel (az ügyfél a linken át). changes: {mező: új érték}; old: a felületen látott régi értékek (ellenőrzéshez és a naplóhoz)."""
     changes = {k: str(v).strip() for k, v in (changes or {}).items() if k in FIELDS}
     old = old or {}
     changes = {k: v for k, v in changes.items() if v != str(old.get(k, "") or "").strip()}
@@ -125,7 +125,7 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
             prev = json.loads(call.get("javitva") or "{}")
         except Exception:  # noqa: BLE001
             prev = {}
-        prev.update({k: {"regi": old.get(k, ""), "uj": v, "ts": datetime.now().isoformat(timespec="seconds")}
+        prev.update({k: {"regi": old.get(k, ""), "uj": v, "ts": datetime.now().isoformat(timespec="seconds"), "ki": forras}
                      for k, v in changes.items()})
         upd["javitva"] = json.dumps(prev, ensure_ascii=False)
         stats.update_call(message_id, upd)
@@ -143,7 +143,7 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
             "ts": now, "message_id": message_id or "", "sheet_row": result["sheet"]["row"] if result["sheet"] else sheet_row,
             "mezo": k, "regi": str(old.get(k, "") or ""), "uj": v,
             "atirat_reszlet": _snippet(transcript, old.get(k, "")) or _snippet(transcript, v),
-            "email_nev": (call or {}).get("email_name", ""), "forras": "felulet",
+            "email_nev": (call or {}).get("email_name", ""), "forras": forras,
             **({"uj_cim_teljes": full_addr} if full_addr else {}),
         }, ensure_ascii=False))
     with _lock:
@@ -152,6 +152,6 @@ def apply(root, stats, sync, message_id: str, sheet_row, changes: dict, old: dic
         with f.open("a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
             fh.flush()
-    log.info("Adatjavítás a felületről (%s): %s", message_id or f"sor {sheet_row}",
+    log.info("Adatjavítás (%s, %s): %s", "ügyfél, linken át" if forras == "ugyfel" else "felület", message_id or f"sor {sheet_row}",
              ", ".join(f"{FIELDS[k]}: „{old.get(k, '')}” → „{v}”" for k, v in changes.items()))
     return result

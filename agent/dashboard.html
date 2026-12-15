@@ -813,7 +813,7 @@ async function openOrder(o, editing){
   let call=null, data={};
   if(o.message_id){ try{ const r=await fetch("/api/call?id="+encodeURIComponent(o.message_id)); if(r.ok){ call=await r.json(); data=JSON.parse(call.data_json||"{}"); } }catch(err){} }
   const hasAudio=!!(call&&call.has_audio), tr=(call&&call.transcript)||"";
-  const V=!!S?.live?.viewer, canEdit=!V && S?.live?.mode==="agent" && (OMETA.source==="sheet"||o.message_id);
+  const V=!!S?.live?.viewer, canEdit=(!V || S?.live?.viewer_edit) && S?.live?.mode==="agent" && (OMETA.source==="sheet"||o.message_id);
   $("#dTitle").textContent=oName(o); $("#dSub").textContent=[hhmm(o.started_at), o.sheet_row?o.sheet_row+". sor a táblázatban":""].filter(Boolean).join(" · ");
   const fr=(l,v,c)=>v?`<div>${l}</div><div>${esc(v)}${c?` <button class="cp" data-c="${esc(c)}">másolás</button>`:""}</div>`:"";
   let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px">${stBadge({statusz:o.statusz})}${chkTag(o)}
@@ -834,7 +834,7 @@ async function openOrder(o, editing){
     h+=`<h3>Rendelés</h3><div class="fields">${fr("Név",oName(o),oName(o))}${fr("Telefon",fmtPhone(tel),fmtPhone(tel))}${fr("Cím",addr,addr)}${fr("E-mail",email,email)}
       ${fr("Termék",o.termek)}${fr("Ár",fmtPrice(o.ar||rowVal(o,/^Ár$/)))}${fr("Megjegyzés",megj)}${fr("Felvétel hossza",o.audio_seconds?dur(o.audio_seconds):"")}</div>`;
     let jv={}; try{ jv=JSON.parse(o.javitva||"{}"); }catch(err){}
-    const jl=Object.entries(jv); if(jl.length) h+=`<h3>Kézi javítások</h3><div class="fields">${jl.map(([k,x])=>`<div>${esc((EDIT_FIELDS.find(f=>f[0]===k)||[k,k])[1])}</div><div><span class="muted" style="text-decoration:line-through">${esc(x.regi||"–")}</span> → ${esc(x.uj)} <span class="muted small">${hhmm(x.ts)}</span></div>`).join("")}</div>`;
+    const jl=Object.entries(jv); if(jl.length) h+=`<h3>Kézi javítások</h3><div class="fields">${jl.map(([k,x])=>`<div>${esc((EDIT_FIELDS.find(f=>f[0]===k)||[k,k])[1])}</div><div><span class="muted" style="text-decoration:line-through">${esc(x.regi||"–")}</span> → ${esc(x.uj)} <span class="muted small">${hhmm(x.ts)}${x.ki==="ugyfel"?" · ügyfél javította":x.ki?" · saját javítás":""}</span></div>`).join("")}</div>`;
     h+=`<div class="acts">${o.message_id?`<button class="primary" data-open="${esc(o.message_id)}">Teljes átirat</button>`:""}
       ${sheetLink(o.sheet_row)?`<a class="btn" target="_blank" rel="noopener" href="${sheetLink(o.sheet_row)}">Megnyitás a táblázatban</a>`:""}
       <button data-copyall="1">Adatok másolása</button>

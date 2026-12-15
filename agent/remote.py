@@ -25,6 +25,11 @@ def enabled() -> bool:
     return bool(_state["cfg"].get("enabled"))
 
 
+def allow_edit() -> bool:
+    """Az ügyfél a linken át javíthatja-e az adatokat (dashboard.remote.allow_edit)."""
+    return enabled() and bool(_state["cfg"].get("allow_edit"))
+
+
 def _file():
     return _state["root"] / "data" / "ugyfelnezet.json"
 

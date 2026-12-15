@@ -176,6 +176,10 @@ hívásonként a kinyerés során címkézi (kb. +10–15% token), az összesít
 elemzést (javasolt válaszok, javítási javaslatok) naponta egyszer, 22 óra után egy Claude-hívás írja meg; ha a
 Claude 5 órás kerete 80% fölött van, kihagyja és később próbálja. Gombbal is kérhető. Beállítás: `evaluation:`.
 
+**Ügyfél javíthat a linken át** (0.6.23-tól): `dashboard.remote.allow_edit: true` mellett a belépett ügyfél
+is látja az „Adatok javítása” gombot. A javítás ugyanúgy a táblázatba és a tanulási naplóba kerül, „ügyfél
+javította” jelöléssel. Szüneteltetni, elemzést indítani, beállítást módosítani a linken át továbbra sem lehet.
+
 **Élő nézet ügyfélnek** (előkészítve, alapból kikapcsolva): `dashboard.remote.enabled: true` mellett a
 felület kívülről csak felhasználónévvel és jelszóval nyílik meg, és ott csak megtekinthető (nincs
 Szünet/Ellenőrzés/Újrapróbálás, nincs napló). Az internetes elérés (alagút) még nincs beállítva.

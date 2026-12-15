@@ -192,6 +192,13 @@ class Handler(BaseHTTPRequestHandler):
                                                       "Tailscale-Funnel-Request", "Forwarded", "X-Real-Ip"))
         return host in ("localhost", "127.0.0.1") and not forwarded
 
+    def _same_origin(self):
+        """Böngészős kérésnél az Origin a saját címünk legyen (más oldal ne küldhessen javítást)."""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        return urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
+
     def _viewer_ok(self):
         """Ügyfélnézet (távoli, csak olvasás): be van-e kapcsolva és be van-e jelentkezve (süti)."""
         if not remote.enabled():
@@ -219,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/status":
                 live = STATS.live()
                 live["viewer"] = viewer
+                live["viewer_edit"] = bool(viewer and remote.allow_edit())
                 live["claude_down_until"] = getattr(STATS, "claude_down_until", 0) or 0
                 live["limit_paused"] = getattr(STATS, "limit_paused", "") or ""
                 live["limit_paused_until"] = getattr(STATS, "limit_paused_until", 0) or 0
@@ -304,8 +312,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, "", "text/plain", {"Location": "/", "Set-Cookie": cookie})
             time.sleep(1.5)  # találgatás lassítása
             return self._send(302, "", "text/plain", {"Location": "/login?hiba=1"})
+        # Az ügyfél a linken át csak adatot javíthat (ha engedélyezve van), mást semmit.
+        if (u0.path == "/api/edit" and not self._local_only() and remote.allow_edit()
+                and self.headers.get("X-Rendeles") == "1" and self._viewer_ok() and self._same_origin()):
+            if STATS.mode != "agent":
+                return self._send(409, {"error": "A feldolgozó program most nem fut, a javítás nem menthető."})
+            try:
+                body = _read_json(self)
+                from . import edits
+                res = edits.apply(_ROOT, STATS, _sheet_sync(), body.get("message_id") or "", body.get("sheet_row"),
+                                  body.get("changes") or {}, body.get("old") or {}, forras="ugyfel")
+            except Exception as e:  # noqa: BLE001
+                log.warning("Adatjavítás (ügyfél) nem sikerült: %s", e)
+                return self._send(400, {"error": str(e)[:300]})
+            return self._send(200, res)
         # Csak a saját oldalunk hívhatja (más weboldal nem tud egyedi fejlécet küldeni előellenőrzés nélkül);
-        # az ügyfélnézetből (internetről) semmilyen művelet nem indítható.
+        # az ügyfélnézetből (internetről) más művelet nem indítható.
         if not self._local_only() or self.headers.get("X-Rendeles") != "1":
             return self._send(403, {"error": "tiltott"})
         u = urlparse(self.path)
