@@ -69,17 +69,52 @@ class Transcriber:
 
     # A beszédfelismerőnek adott "előzmény" szöveg: a gyakori szavakat (terméknevek, címrészek)
     # ezzel pontosabban írja le. A config transcription.initial_prompt felülírja.
-    DEFAULT_PROMPT = ("Telefonos rendelés. Termékek: Fűzfa spray, Kollagén zselé, Gránátalma spray. "
-                      "Irányítószám, település, utca, házszám, emelet, ajtó. Darab, forint, utánvét, futár.")
+    # A beszédfelismerőnek adott "előzmény" szöveg: a hívásokban rendszeresen elhangzó szavak és mondatok
+    # (cégnév, termékek, az operátor állandó mondatai). Ezeket így helyesen írja le. config: transcription.initial_prompt
+    # FONTOS: rövid maradjon (kb. 100 token)! A Whisper egy 30 mp-es ablakba az előzménnyel együtt kb. 448
+    # tokent tud; a hosszú előzmény (tesztben 220+ token) miatt az ablakok végéről szöveg maradt ki.
+    DEFAULT_PROMPT = (
+        "Természetvarázs. Fűzfa spray, Kollagén zselé, Gránátalma spray. Gyulladás, fájdalomcsillapító. "
+        "Díjtalan házhozszállítás, pénzvisszafizetési garancia. Irányítószám, utca, házszám.")
+    MAX_HINT_CHARS = 60
 
     def _prompt(self, hint: str = "") -> str:
         base = self.cfg.get("initial_prompt", self.DEFAULT_PROMPT) or ""
         m = re.search(r"vonalon\s*-\s*([^-]+?)\s*-", hint or "", re.I)
-        if m and m.group(1).strip().lower() not in base.lower():
+        if m and not all(p.strip().lower() in base.lower() for p in m.group(1).split("+")):
             base += f" Termék: {m.group(1).strip()}."
         return base.strip()
 
-    def transcribe(self, path, hint: str = "") -> str:
+    def _hotwords(self, email_text: str = "") -> str:
+        """Hívásonkénti kulcsszavak a VCC levélből: ügyfél neve, település (irányítószámból), utca.
+        Az operátor gépelése hibás lehet, de a helyes írásmódhoz közel áll - a felismerő ebből tájékozódik."""
+        if not email_text or not self.cfg.get("use_email_hints", True):
+            return ""
+        words = []
+        m = re.search(r"N[eé]v[ \t]*:[ \t]*([^\n]{2,60})", email_text, re.I)
+        if m and not re.search(r"\w+\s*:", m.group(1)):
+            words.append(m.group(1).strip())
+        m = re.search(r"C[ií]m[ \t]*:[ \t]*([^\n]{2,120})", email_text, re.I)
+        if m:
+            cim = m.group(1).strip()
+            towns = []
+            z = re.search(r"\b(\d{4})\b", cim)
+            if z:
+                try:
+                    from .validate import towns_for_zip
+                    towns = towns_for_zip(z.group(1))[:3]
+                    words += towns
+                except Exception:  # noqa: BLE001
+                    pass
+            street = re.sub(r"\b\d{4}\b", "", cim)
+            for w in towns:
+                street = street.replace(w, " ")
+            street = re.sub(r"\s+", " ", re.sub(r"[\d/.,-]+", " ", street)).strip()
+            if 2 < len(street) <= 60:
+                words.append(street)
+        return ", ".join(dict.fromkeys(w for w in words if w))
+
+    def transcribe(self, path, hint: str = "", email_text: str = "") -> str:
         lang = self.cfg.get("language", "hu")
         if self.provider == "openai":
             from openai import OpenAI  # pip install openai; OPENAI_API_KEY környezeti változó kell
@@ -89,21 +124,28 @@ class Transcriber:
                     model=self.cfg.get("openai_model", "whisper-1"), file=f, language=lang)
             return res.text.strip()
         try:
-            text, info = self._run_local(path, lang, hint)
+            text, info = self._run_local(path, lang, hint, email_text)
         except Exception as e:  # noqa: BLE001
             # Hiányzó cuBLAS/cuDNN DLL csak az első átíráskor derül ki -> CPU-ra váltás, újrapróbálás
             if self._device != "cuda":
                 raise
             log.warning("GPU-s átírás hiba (%s) - CPU-ra váltok.", e)
             self._load("cpu", "int8")
-            text, info = self._run_local(path, lang, hint)
+            text, info = self._run_local(path, lang, hint, email_text)
         log.info("Átirat kész (%s): %.0f mp hang, %d karakter", self._device, info.duration, len(text))
         return text
 
-    def _run_local(self, path, lang, hint):
+    def _run_local(self, path, lang, hint, email_text=""):
+        # A levélből vett nevet/települést az előzmény szöveg végére írjuk (a külön 'hotwords' a hosszú
+        # előzménnyel együtt szövegkieséseket okozott a tesztben).
+        prompt = self._prompt(hint)
+        hot = self._hotwords(email_text)[:self.MAX_HINT_CHARS]
+        if hot:
+            log.info("Kulcsszavak a levélből: %s", hot)
+            prompt = f"{prompt} Ügyfél: {hot}."
         segments, info = self._local_model().transcribe(
             str(path), language=lang, vad_filter=True, beam_size=5,
-            initial_prompt=self._prompt(hint) or None)
+            initial_prompt=prompt or None)
         if self.cfg.get("timestamps", True):
             lines = [f"[{int(s.start // 60)}:{int(s.start % 60):02d}] {s.text.strip()}" for s in segments]
         else:

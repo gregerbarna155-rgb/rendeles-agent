@@ -362,7 +362,7 @@ class Pipeline:
         else:
             raise RuntimeError(f"Nem találtam hangfájlt a levélben. Linkek: {pe.links[:10]}")
         try:
-            transcript = self.tr.transcribe(path, hint=pe.subject)
+            transcript = self.tr.transcribe(path, hint=pe.subject, email_text=pe.text)
             if not transcript.strip():
                 raise RuntimeError("Üres átirat (néma vagy hibás hangfájl?)")
             data = self.ex.extract(transcript, pe.text, pe.subject)

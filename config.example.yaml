@@ -57,7 +57,8 @@ transcription:
   openai_model: whisper-1    # csak provider: openai esetén
   # Előzetes szöveg a beszédfelismerőnek (terméknevek, gyakori szavak) – kevesebb elhallás.
   # Üresen hagyva a beépített alapértéket használja; a levél tárgyából a terméknevet mindig hozzáteszi.
-  # initial_prompt: "Telefonos rendelés. Termékek: Fűzfa spray, Kollagén zselé, Gránátalma spray."
+  # initial_prompt: "..."   # RÖVID legyen (kb. 100 token), különben a Whisper szöveget hagy ki!
+  use_email_hints: true       # a VCC levélben gépelt név és település (irányítószámból) segíti a felismerést
 
 extraction:
   # Második, független MI-ellenőrzés csak az átiratból: tényleg kérte-e az ügyfél. 'Kérte' csak ha ez is igent mond.
