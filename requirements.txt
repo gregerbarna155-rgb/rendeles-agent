@@ -15,3 +15,7 @@ faster-whisper>=1.1
 av>=11,<16
 # Csak Excel Online (Microsoft 365) kimenethez kell:
 # msal>=1.28
+# Kezelőfelület saját ablakban (Microsoft Edge WebView2) + ikon az óra mellett
+pywebview>=5.0
+pystray>=0.19
+Pillow>=10

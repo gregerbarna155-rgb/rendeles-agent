@@ -14,6 +14,8 @@ Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
 CloseApplications=yes
+SetupIconFile=rendeles.ico
+UninstallDisplayIcon={app}\RendelesAgentUI.exe
 
 [Languages]
 Name: "hu"; MessagesFile: "compiler:Languages\Hungarian.isl"
@@ -32,9 +34,15 @@ Name: "{app}\data"; Flags: uninsneveruninstall; Permissions: users-modify
 Name: "{app}\logs"; Flags: uninsneveruninstall; Permissions: users-modify
 Name: "{app}"; Permissions: users-modify
 
+[InstallDelete]
+; 0.6.0–0.6.5 régi ikonja (böngészős megnyitás)
+Type: files; Name: "{autoprograms}\Rendelésrögzítő\Kezelőfelület.lnk"
+
 [Icons]
-Name: "{autoprograms}\Rendelésrögzítő\Kezelőfelület"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"
-Name: "{autodesktop}\Rendelésrögzítő"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"
+Name: "{autoprograms}\Rendelésrögzítő\Rendelésrögzítő"; Filename: "{app}\RendelesAgentUI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\RendelesAgentUI.exe"
+Name: "{autodesktop}\Rendelésrögzítő"; Filename: "{app}\RendelesAgentUI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\RendelesAgentUI.exe"
+; Bejelentkezéskor az óra melletti ikon (ablak nélkül)
+Name: "{userstartup}\Rendelésrögzítő"; Filename: "{app}\RendelesAgentUI.exe"; Parameters: "--tray"; WorkingDir: "{app}"
 Name: "{autoprograms}\Rendelésrögzítő\Beállítások szerkesztése"; Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""
 Name: "{autoprograms}\Rendelésrögzítő\Beállítások ellenőrzése"; Filename: "{app}\RendelesAgent.exe"; Parameters: "--check"; WorkingDir: "{app}"
 Name: "{autoprograms}\Rendelésrögzítő\Kulcsok mappája"; Filename: "{app}\secrets"
@@ -45,9 +53,20 @@ Name: "{autoprograms}\Rendelésrögzítő\Naplók"; Filename: "{app}\logs"
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Futó példány leállítása..."
 Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""RendelesAgent"" /SC ONLOGON /RL LIMITED /TR ""\""{app}\RendelesAgent.exe\"""""; Flags: runhidden; StatusMsg: "Automatikus indítás beállítása..."
 Filename: "schtasks.exe"; Parameters: "/Run /TN ""RendelesAgent"""; Flags: runhidden; StatusMsg: "Agent indítása..."
-Filename: "{app}\RendelesAgent.exe"; Parameters: "--ui"; WorkingDir: "{app}"; Description: "Kezelőfelület megnyitása"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\RendelesAgentUI.exe"; WorkingDir: "{app}"; Description: "Rendelésrögzítő megnyitása"; Flags: postinstall nowait skipifsilent
 Filename: "notepad.exe"; Parameters: """{app}\config.yaml"""; Description: "Beállítások megnyitása most"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
+Filename: "taskkill.exe"; Parameters: "/F /IM RendelesAgentUI.exe"; Flags: runhidden; RunOnceId: "KillUI"
 Filename: "schtasks.exe"; Parameters: "/End /TN ""RendelesAgent"""; Flags: runhidden; RunOnceId: "EndTask"
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""RendelesAgent"""; Flags: runhidden; RunOnceId: "DelTask"
+
+[Code]
+// Telepítés előtt leállítja a futó programokat, hogy a fájlok cserélhetők legyenek
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var R: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM RendelesAgentUI.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec('schtasks.exe', '/End /TN "RendelesAgent"', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Result := '';
+end;

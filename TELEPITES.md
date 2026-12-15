@@ -117,8 +117,12 @@ Fontos: a gép **ne menjen alvó módba** (Gépház → Rendszer → Energiagazd
 
 ## 7/B. Kezelőfelület (0.6.0-tól)
 
-A program futás közben egy helyi weboldalt is kiszolgál: **http://localhost:8765** (csak ezen a gépen
-érhető el). Megnyitás: asztali **Rendelésrögzítő** ikon, vagy Start menü > Rendelésrögzítő > Kezelőfelület.
+Megnyitás: asztali **Rendelésrögzítő** ikon, vagy Start menü > Rendelésrögzítő (0.6.6-tól saját ablakban,
+böngésző nélkül; RendelesAgentUI.exe). Bejelentkezéskor egy ikon jelenik meg az óra mellett: kattintásra
+megnyílik az ablak, jobb gombbal Szünet / Folytatás / Ellenőrzés most / Kilépés. Az ablak bezárása csak
+elrejti; a rögzítés a háttérben (RendelesAgent.exe) mindig tovább fut. A felület adatai a
+http://localhost:8765 címről jönnek (csak ezen a gépen érhető el). A saját ablakhoz a Windowsba épített
+Microsoft Edge WebView2 kell; ha hiányzik, a böngészőben nyílik meg.
 
 Mit mutat:
 - **Most**: melyik hívás feldolgozása tart, melyik lépésnél (letöltés, átírás %-kal, MI kinyerés,

@@ -1,8 +1,11 @@
 # PyInstaller build leírás. Futtatás a projekt gyökeréből:  pyinstaller packaging\RendelesAgent.spec
-# Eredmény: dist\RendelesAgent\RendelesAgent.exe (egy mappa, minden függőséggel; Python nem kell).
+# Eredmény: dist\RendelesAgent\ mappa két programmal (Python nem kell):
+#   RendelesAgent.exe    - a háttérben futó rögzítő (Feladatütemező indítja)
+#   RendelesAgentUI.exe  - a kezelőfelület saját ablakban + ikon az óra mellett
 from PyInstaller.utils.hooks import collect_all
 
-datas, binaries, hiddenimports = [("../VERSION", "."), ("../agent/data", "agent/data"), ("../agent/dashboard.html", "agent")], [], []
+datas, binaries, hiddenimports = [("../VERSION", "."), ("../agent/data", "agent/data"),
+                                  ("../agent/dashboard.html", "agent"), ("rendeles.ico", ".")], [], []
 for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "av",
             "googleapiclient", "gspread", "anthropic"):
     d, b, h = collect_all(pkg)
@@ -15,5 +18,23 @@ a = Analysis(["../run_agent.py"], pathex=[".."], datas=datas, binaries=binaries,
              excludes=["tkinter", "matplotlib", "IPython"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="RendelesAgent",
-          console=True, icon=None)
-coll = COLLECT(exe, a.binaries, a.datas, name="RendelesAgent")
+          console=True, icon="rendeles.ico")
+
+# Kezelőfelület: saját ablak (Microsoft Edge WebView2) + óra melletti ikon
+udatas, ubin, uhid = [("../VERSION", "."), ("../agent/dashboard.html", "agent"), ("rendeles.ico", ".")], [], []
+for pkg in ("webview", "pystray", "clr_loader", "pythonnet"):
+    try:
+        d, b, h = collect_all(pkg)
+        udatas += d; ubin += b; uhid += h
+    except Exception:
+        pass
+ua = Analysis(["../run_ui.py"], pathex=[".."], datas=udatas, binaries=ubin,
+              hiddenimports=uhid + ["agent.desktop", "agent.dashboard", "agent.stats", "agent.usage_limits",
+                                    "clr", "pystray._win32", "PIL.Image", "yaml"],
+              excludes=["tkinter", "matplotlib", "IPython", "faster_whisper", "ctranslate2", "onnxruntime",
+                        "googleapiclient", "gspread", "anthropic"])
+upyz = PYZ(ua.pure)
+uexe = EXE(upyz, ua.scripts, [], exclude_binaries=True, name="RendelesAgentUI",
+           console=False, icon="rendeles.ico")
+
+coll = COLLECT(exe, a.binaries, a.datas, uexe, ua.binaries, ua.datas, name="RendelesAgent")
