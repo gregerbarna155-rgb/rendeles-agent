@@ -138,8 +138,11 @@ class Extractor:
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
 
-    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
-        return self._ask(system, user, schema, self.cfg.get("refine_model", "claude-sonnet-5-5"))
+    def refine_models(self) -> list:
+        return list(self.cfg.get("refine_models") or ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+
+    def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
+        return self._ask(system, user, schema, model or self.refine_models()[0])
 
 
 class FakeExtractor:
@@ -230,8 +233,11 @@ class ClaudeCliExtractor:
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
 
-    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
-        return self._ask(system, user, schema, self.cfg.get("refine_cli_model", "sonnet"))
+    def refine_models(self) -> list:
+        return list(self.cfg.get("refine_cli_models") or ["haiku", "sonnet", "opus"])
+
+    def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
+        return self._ask(system, user, schema, model or self.refine_models()[0])
 
 
 class EmailOnlyExtractor:
@@ -286,8 +292,11 @@ class FallbackExtractor:
     def verify(self, transcript: str) -> dict:
         return self.primary.verify(transcript)
 
-    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
-        return self.primary.refine_ask(system, user, schema)
+    def refine_models(self) -> list:
+        return self.primary.refine_models()
+
+    def refine_ask(self, system: str, user: str, schema: dict, model: str = None) -> dict:
+        return self.primary.refine_ask(system, user, schema, model)
 
 
 def make_extractor(cfg: dict):

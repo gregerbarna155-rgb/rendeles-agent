@@ -59,6 +59,8 @@ REFINE_SYSTEM = (
     "szövegből a NEM név/cím jellegű tételeket (pl. átvétel, időpont, ár, 'RENDELÉS NEM BIZTOS') változatlanul "
     "hagyd meg. Formátum: mezőnként pár szó, pontosvesszővel, kérdőjel nélküli állítás (pl. 'házszám: "
     "felvételen 12, levélben 21').\n"
+    "'biztos': legyél őszinte; ha bármely név- vagy címrészletben tippeltél, hamis (ilyenkor egy erősebb "
+    "modell újra megnézi). "
     "A 'javitasok' mezőbe röviden sorold fel, mit javítottál és miből (naplózáshoz). Ne találj ki adatot, ami "
     "egyik forrásban sincs."
 )
@@ -75,8 +77,12 @@ REFINE_SCHEMA = {
         "cim": {"type": "string", "description": "Közterület neve, jellege, házszám, emelet/ajtó; település nélkül"},
         "javitasok": {"type": "string"},
         "bizonytalan": {"type": "string"},
+        "biztos": {"type": "boolean",
+                   "description": "Igaz, ha a név és a cím MINDEN része biztosan helyes (nincs név/cím jellegű "
+                                  "ellenőrizendő tétel). Hamis, ha bármelyikben bizonytalan vagy."},
     },
-    "required": ["gondolatmenet", "vevo_nev", "iranyitoszam", "telepules", "cim", "javitasok", "bizonytalan"],
+    "required": ["gondolatmenet", "vevo_nev", "iranyitoszam", "telepules", "cim", "javitasok", "bizonytalan",
+                 "biztos"],
     "additionalProperties": False,
 }
 
@@ -112,7 +118,16 @@ def refine(ex, transcript: str, email_text: str, data: dict) -> dict:
     user = (f"<atirat>\n{transcript}\n</atirat>\n\n<email_szoveg>\n{(email_text or '')[:4000]}\n</email_szoveg>\n\n"
             f"<elso_kinyeres>\n{json.dumps(current, ensure_ascii=False)}\n</elso_kinyeres>\n\n"
             f"<segedadatok>\n{_hints(data, email_text)}\n</segedadatok>")
-    out = ex.refine_ask(REFINE_SYSTEM, user, REFINE_SCHEMA)
+    models = ex.refine_models() if hasattr(ex, "refine_models") else [None]
+    out = {}
+    for i, model in enumerate(models):
+        out = ex.refine_ask(REFINE_SYSTEM, user, REFINE_SCHEMA, model)
+        out["_modell"] = model or ""
+        if out.get("biztos") is True:
+            break
+        if i + 1 < len(models):
+            log.info("Név/cím: %s nem biztos (%s), továbbadom: %s", model, out.get("bizonytalan", ""), models[i + 1])
+    data["_javito_modell"] = out.get("_modell", "")
     for k in FIELDS + ("bizonytalan",):
         v = out.get(k)
         if isinstance(v, str) and (v.strip() or k == "bizonytalan"):
@@ -151,4 +166,4 @@ def selftest(ex) -> None:
         notes = validate(d, em)
         print(f"{d['vevo_nev']} | {d['iranyitoszam']} {d['telepules']}, {d['cim']} | "
               f"ellenőrizendő: {'; '.join(x for x in [d['bizonytalan']] + notes if x) or '-'}")
-        print(f"   ({out.get('javitasok', '')})")
+        print(f"   [{out.get('_modell', '')}] ({out.get('javitasok', '')})")
