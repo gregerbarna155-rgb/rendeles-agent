@@ -112,9 +112,9 @@ class Extractor:
         self.cfg = cfg
         self.schema = build_schema(cfg["fields"])
 
-    def _ask(self, system: str, user: str, schema: dict) -> dict:
+    def _ask(self, system: str, user: str, schema: dict, model: str = "") -> dict:
         resp = self.client.messages.create(
-            model=self.cfg.get("model", "claude-haiku-5-5"),
+            model=model or self.cfg.get("model", "claude-haiku-5-5"),
             max_tokens=self.cfg.get("max_tokens", 16000),
             system=system,
             output_config={"format": {"type": "json_schema", "schema": schema}},
@@ -136,6 +136,9 @@ class Extractor:
 
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
+
+    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
+        return self._ask(system, user, schema, self.cfg.get("refine_model", "claude-sonnet-5-5"))
 
 
 class FakeExtractor:
@@ -175,7 +178,7 @@ class ClaudeCliExtractor:
             raise RuntimeError("Nem találom a Claude Code programot (claude). Telepítsd: "
                                "https://claude.com/claude-code, majd jelentkezz be egyszer a 'claude' paranccsal.")
 
-    def _ask(self, system: str, user: str, schema: dict) -> dict:
+    def _ask(self, system: str, user: str, schema: dict, model: str = "") -> dict:
         import os
         import subprocess
         import tempfile
@@ -188,7 +191,7 @@ class ClaudeCliExtractor:
         try:
             args = [self.exe, "-p", "--output-format", "json", "--tools", "",
                     "--system-prompt-file", sys_file,
-                    "--model", self.cfg.get("claude_cli_model", "haiku")]
+                    "--model", model or self.cfg.get("claude_cli_model", "haiku")]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             p = subprocess.run(args, input=user, capture_output=True, text=True, encoding="utf-8",
                                timeout=self.cfg.get("claude_cli_timeout_seconds", 300),
@@ -211,6 +214,9 @@ class ClaudeCliExtractor:
 
     def verify(self, transcript: str) -> dict:
         return self._ask(VERIFY_SYSTEM, f"<atirat>\n{transcript}\n</atirat>", VERIFY_SCHEMA)
+
+    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
+        return self._ask(system, user, schema, self.cfg.get("refine_cli_model", "sonnet"))
 
 
 class EmailOnlyExtractor:
@@ -264,6 +270,9 @@ class FallbackExtractor:
 
     def verify(self, transcript: str) -> dict:
         return self.primary.verify(transcript)
+
+    def refine_ask(self, system: str, user: str, schema: dict) -> dict:
+        return self.primary.refine_ask(system, user, schema)
 
 
 def make_extractor(cfg: dict):
