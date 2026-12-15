@@ -115,6 +115,78 @@ Fontos: a gép **ne menjen alvó módba** (Gépház → Rendszer → Energiagazd
 
 (Alternatíva: [NSSM](https://nssm.cc/) segítségével valódi Windows szolgáltatásként is futtatható.)
 
+## 7/B. Kezelőfelület (0.6.0-tól)
+
+Megnyitás: asztali **Rendelésrögzítő** ikon, vagy Start menü > Rendelésrögzítő (0.6.6-tól saját ablakban,
+böngésző nélkül; RendelesAgentUI.exe). Bejelentkezéskor egy ikon jelenik meg az óra mellett: kattintásra
+megnyílik az ablak, jobb gombbal Szünet / Folytatás / Ellenőrzés most / Kilépés. Az ablak bezárása csak
+elrejti; a rögzítés a háttérben mindig tovább fut. 0.6.20-tól a háttérben futó rögzítő ablak nélküli
+(RendelesAgentHatter.exe, a Feladatütemező indítja), így nincs véletlenül bezárható fekete ablak; egyszerre
+csak egy példány futhat. A konzolos RendelesAgent.exe a --check / --nevteszt / --atiras parancsokhoz maradt. A felület adatai a
+http://localhost:8765 címről jönnek (csak ezen a gépen érhető el). A saját ablakhoz a Windowsba épített
+Microsoft Edge WebView2 kell; ha hiányzik, a böngészőben nyílik meg.
+
+Mit mutat:
+- **Most**: melyik hívás feldolgozása tart, melyik lépésnél (letöltés, átírás %-kal, MI kinyerés,
+  2. ellenőrzés, táblázatba írás), hány hívás vár sorban, mikor lesz a következő Gmail-ellenőrzés.
+- **Claude felhasználás**: az előfizetés 5 órás munkamenet- és heti limitje (ugyanaz, mint a Claude
+  Code `/usage` parancsában), elhasznált tokenek, becsült költség dollárban és forintban. Előfizetéssel
+  ez nem kerül külön pénzbe: azt mutatja, mennyi lenne API-kulccsal.
+- **Összesítés** (ma / 7 nap / 30 nap / összes): meghallgatott hívások, Kérte / Elutasítja /
+  Bizonytalan / Egyeztetni, Ellenőrizendő, hibák, átlagos feldolgozási idő, óránkénti kapacitás.
+- **Hívások** listája szűrővel és kereséssel; egy sorra kattintva: döntő kérdés és válasz, kinyert adatok,
+  a hangfelvétel lejátszója és az átirat (az időpontra kattintva oda ugrik a felvételben).
+- Gombok: **Szünet / Folytatás**, **Ellenőrzés most**, hibás hívásnál **Újrapróbálás**.
+- **Rendszer**: GPU/CPU, modellek, a Gmail-engedély lejárata (tesztüzemben 7 naponként), tárhely.
+
+**Rendelések fül** (0.6.5-től): minden ügyfél egy kártyán a táblázat összes adatával (státusz, név, telefon,
+cím, termék, ár, döntő válasz, ellenőrizendő), szűrés napra és státuszra, kereső, másolás gombok, letöltés
+Excelben megnyitható fájlba, statisztikák (rendelések értéke, átlag, top termékek) és ügyfél-előzmény
+(azonos telefonszám alapján: hányszor hívták, mit rendelt). 0.6.7-től a lista közvetlenül a Google táblázatból jön (percenként frissül, + „Frissítés a táblázatból” gomb), így a
+kézzel beírt vagy javított sorok is látszanak; a helyi adatok (döntő válasz, hangfelvétel) a Gmail
+üzenetazonosító alapján kapcsolódnak hozzá. Claude-ot nem használ.
+
+**0.6.9-től** új, letisztultabb kinézet (bal oldali menü: Áttekintés, Rendelések, Vásárlók). A Rendelések
+fül táblázatos lista napokra bontva; egy sorra kattintva jobb oldalt nyílik meg minden adat.
+
+**Vásárlók fül** (0.6.9-től): ügyfelenként összesítve (azonos telefonszám, vagy név + irányítószám):
+hányszor hívták, hányszor rendelt, összesen mennyiért, mit rendelt, első/utolsó hívás, utolsó státusz.
+Fent: ügyfelek és vásárlók száma, többször rendelők, összes érték, átlag vásárlónként, legjobb vásárlók,
+hányszor rendeltek, települések. Szűrés (rendelt, többször rendelt, többször hívott, függő döntés, nem
+rendelt), rendezés az oszlopfejlécre kattintva, kereső, letöltés Excelbe. Szintén a táblázatból számol.
+
+**Adatok javítása** (0.6.21-től): egy rendelést megnyitva az „Adatok javítása” gombbal a név, cím,
+irányítószám, település, telefon, e-mail, termék, ár, státusz és megjegyzés átírható. Mentéskor a program
+a Google-táblázat ugyanazon sorába írja (a Gmail-azonosító alapján keresi meg, így a sorrend változása nem
+gond), és a sor „kézzel javítva” jelölést kap. Minden javítás bekerül a `data\javitasok.jsonl` naplóba
+(régi → új érték, a hozzá tartozó átiratrészlet); ebből tanul a program a következő hívásoknál.
+Csak akkor működik, ha az agent fut.
+
+**Ugrás a hanganyagba**: az „Adat, amit érdemes pontosítani” tételek mellett ▶ m:ss gomb van, ami a
+felvételt arra a pontra tekeri, ahol az adott rész elhangzik (mint a döntő válasznál).
+
+**Claude-belépés figyelmeztetés**: ha a Claude nincs bejelentkezve (vagy lejárt), a felület tetején piros
+sáv jelenik meg „Bejelentkezés a Claude-ba” gombbal.
+
+**Kiértékelés fül** (0.6.22-től): napi / heti / havi bontásban a hívások elemzése a hívásmenet (script)
+fejlesztéséhez: konverzió levéltípus, termék, ár, napszak és hívás hossza szerint; leggyakoribb kifogások
+(idézetekkel, ▶ ugrással a felvételbe), megválaszolatlan kérdések, hol esnek ki az ügyfelek, kiegészítő ajánlat
+hatása, döntés okai, hangulat, megmenthető (visszahívandó) ügyfelek, jó és tanulságos példák. Ezeket a program
+hívásonként a kinyerés során címkézi (kb. +10–15% token), az összesítés tokenek nélkül készül. Az írásos
+elemzést (javasolt válaszok, javítási javaslatok) naponta egyszer, 22 óra után egy Claude-hívás írja meg; ha a
+Claude 5 órás kerete 80% fölött van, kihagyja és később próbálja. Gombbal is kérhető. Beállítás: `evaluation:`.
+
+**Ügyfél javíthat a linken át** (0.6.23-tól): `dashboard.remote.allow_edit: true` mellett a belépett ügyfél
+is látja az „Adatok javítása” gombot. A javítás ugyanúgy a táblázatba és a tanulási naplóba kerül, „ügyfél
+javította” jelöléssel. Szüneteltetni, elemzést indítani, beállítást módosítani a linken át továbbra sem lehet.
+
+**Élő nézet ügyfélnek** (előkészítve, alapból kikapcsolva): `dashboard.remote.enabled: true` mellett a
+felület kívülről csak felhasználónévvel és jelszóval nyílik meg, és ott csak megtekinthető (nincs
+Szünet/Ellenőrzés/Újrapróbálás, nincs napló). Az internetes elérés (alagút) még nincs beállítva.
+
+Beállítások a config.yaml `dashboard:` részében (port, árfolyam). Ha az agent nem fut, az ikon a korábbi
+adatokat akkor is megmutatja (csak megtekintés).
+
 ## 8. Napi működés, hibák
 
 - `logs\agent.log` – minden esemény; `logs\hibak.log` – csak a hibák.

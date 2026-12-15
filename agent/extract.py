@@ -192,7 +192,8 @@ class Extractor:
             messages=[{"role": "user", "content": user}],
         )
         u = resp.usage
-        log.info("Claude tokenek: bemenet %s, kimenet %s", u.input_tokens, u.output_tokens)
+        _record_usage(u.input_tokens, u.output_tokens, getattr(u, "cache_read_input_tokens", 0) or 0,
+                      getattr(u, "cache_creation_input_tokens", 0) or 0, None, self.cfg.get("model", ""))
         if resp.stop_reason == "refusal":
             raise RuntimeError("A Claude elutasította a kérést (refusal)")
         if resp.stop_reason == "max_tokens":
@@ -231,6 +232,16 @@ class FakeExtractor:
         out.update(megjegyzes="(KAMU kinyerés, teszt mód API kulcs nélkül)",
                    bizonytalan="teszt", van_rendeles=True)
         return out
+
+
+def _record_usage(in_tok, out_tok, cache_read, cache_write, cost, model):
+    """Token-felhasználás a kezelőfelület statisztikájához (hiba itt soha ne állítsa meg a feldolgozást)."""
+    try:
+        from .stats import STATS
+        STATS.add_usage(in_tok or 0, out_tok or 0, cache_read or 0, cache_write or 0, cost, model)
+        log.info("Claude tokenek: be %s (+gyorsítótár %s/%s), ki %s", in_tok, cache_read, cache_write, out_tok)
+    except Exception as e:  # noqa: BLE001
+        log.debug("Token statisztika hiba: %s", e)
 
 
 def _json_from_text(text: str) -> dict:
@@ -282,6 +293,10 @@ class ClaudeCliExtractor:
             out = json.loads(p.stdout)
         except Exception:
             raise RuntimeError(f"Claude Code hiba (kód {p.returncode}): {(p.stderr or p.stdout)[:300]}")
+        u = out.get("usage") or {}
+        model = next(iter(out.get("modelUsage") or {}), "") or self.cfg.get("claude_cli_model", "haiku")
+        _record_usage(u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cache_read_input_tokens", 0),
+                      u.get("cache_creation_input_tokens", 0), out.get("total_cost_usd"), model)
         if out.get("is_error"):
             raise RuntimeError(f"Claude Code hiba: {str(out.get('result'))[:300]} "
                                "(be vagy jelentkezve? futtasd egyszer a 'claude' parancsot)")

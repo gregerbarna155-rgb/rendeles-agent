@@ -12,6 +12,8 @@ class Transcriber:
         self.provider = cfg.get("provider", "local")
         self._model = None
         self._device = None
+        self.last_duration = None
+        self.on_progress = None  # fn(arány 0..1, hang hossza mp) - a kezelőfelület folyamatjelzőjéhez
 
     @staticmethod
     def _add_cuda_dll_dirs():
@@ -132,6 +134,7 @@ class Transcriber:
             log.warning("GPU-s átírás hiba (%s) - CPU-ra váltok.", e)
             self._load("cpu", "int8")
             text, info = self._run_local(path, lang, hint, email_text)
+        self.last_duration = info.duration
         log.info("Átirat kész (%s): %.0f mp hang, %d karakter", self._device, info.duration, len(text))
         return text
 
@@ -153,8 +156,13 @@ class Transcriber:
             str(path), language=lang, vad_filter=self.cfg.get("vad_filter", True), vad_parameters=vad,
             beam_size=5, initial_prompt=prompt or None,
             condition_on_previous_text=self.cfg.get("condition_on_previous_text", False))
-        if self.cfg.get("timestamps", True):
-            lines = [f"[{int(s.start // 60)}:{int(s.start % 60):02d}] {s.text.strip()}" for s in segments]
-        else:
-            lines = [s.text.strip() for s in segments]
+        ts = self.cfg.get("timestamps", True)
+        lines = []
+        for s in segments:  # a szegmensek menet közben készülnek el -> haladás jelzése
+            lines.append(f"[{int(s.start // 60)}:{int(s.start % 60):02d}] {s.text.strip()}" if ts else s.text.strip())
+            if self.on_progress and info.duration:
+                try:
+                    self.on_progress(s.end / info.duration, info.duration)
+                except Exception:  # noqa: BLE001
+                    pass
         return "\n".join(lines), info

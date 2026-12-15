@@ -33,3 +33,13 @@ jobs:
           body: "Windows telepítő: töltsd le az alábbi .exe fájlt és futtasd. (Béta verzió)"
           files: dist/installer/*.exe
           make_latest: true
+      # Fejlesztői ágak: kipróbálható teszt-kiadás (előzetes, nem a "legújabb")
+      - uses: softprops/action-gh-release@v2
+        if: github.ref != 'refs/heads/main'
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}-teszt
+          name: RendelesAgent ${{ steps.ver.outputs.v }} (teszt)
+          body: "Teszt-kiadás egy fejlesztői ágról, még nincs véglegesítve."
+          files: dist/installer/*.exe
+          prerelease: true
+          make_latest: false
