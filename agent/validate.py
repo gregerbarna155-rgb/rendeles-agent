@@ -28,6 +28,19 @@ Eszter Edit Gabriella Márta Magdolna Julianna Mónika Anita Szilvia Piroska Roz
 Klára Gizella Ibolya Marianna Tímea Viktória Beáta Rita Nikolett Melinda Edina Csilla Zsófia Hajnalka
 Erzsébet Jolán Aranka Teréz Borbála Emese Enikő Orsolya Dóra Réka Petra Kitti Henrietta Brigitta""".split()
 
+# Gyakori becenevek (nincsenek az utónévjegyzékben, de valódi, kimondott nevek): ezeket nem "javítjuk"
+# más névre (korábban pl. Pista -> Rita, Gyuri -> Gyula, Misi -> Miklós lett belőlük).
+BECENEVEK = set("""Pista Pisti Feri Ferkó Laci Lacika Jóska Józsi Jancsi Jani Gyuri Gyurka Misi Miska Sanyi Sanyika
+Lajcsi Lali Bandi Andris Tomi Tomika Pali Palika Peti Gabi Zoli Zolika Tibi Robi Csabi Attis Gazsi Dani Ádi Marci
+Matyi Imi Karcsi Béci Jenci Öcsi Bözsi Manci Mancika Juci Jucika Kati Katica Kata
+Erzsi Erzsike Marika Mari Mariska Zsuzsa Zsuzsi Ili Ilike Ica Icus Évi Évike Teri Terike Rózsi Rozi Juli Julcsi
+Margó Manyi Annus Panni Klári Gizi Gizike Magdi Magdika Edus Ági Ágika Kriszti Szilvi Moni Niki
+Ani Eszti Pötyi Jolika Bori Vali Valika Irénke Piri Etus Teca Teci""".split())
+
+# Ennyire kell hasonlítania az elhallott keresztnévnek a gyakori névhez, hogy magától kijavítsuk
+# (Inre -> Imre 0,75; Erszébet -> Erzsébet 0,88). Ennél kevésbé hasonlónál csak javaslatot írunk.
+AUTOFIX_RATIO = 0.75
+
 
 def _data_dir() -> Path:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -106,7 +119,7 @@ def looks_like_name(s: str) -> bool:
     _load()
     words = (s or "").split()
     return (2 <= len(words) <= 4 and all(w[:1].isupper() for w in words)
-            and any(_given_base(w)[0] in _NAMES for w in words))
+            and any(_given_base(w)[0] in _NAMES or _given_base(w)[0] in BECENEVEK for w in words))
 
 
 def split_glued(word: str) -> str:
@@ -136,13 +149,20 @@ def name_hints(name: str) -> list:
         base, _ = _given_base(w)
         if base in _NAMES:
             out.append(f"'{base}' ismert utónév")
+        elif base in BECENEVEK:
+            out.append(f"'{base}' becenév (valódi, kimondott név: ne cseréld másik névre)")
         else:
             c = difflib.get_close_matches(base, COMMON, n=3, cutoff=0.5)
             out.append(f"'{base}' NEM ismert utónév" + (f"; legközelebbi gyakori: {'/'.join(c)}" if c else ""))
     return out
 
 
-def _fix_given_names(data: dict, notes: list):
+def _email_name_words(email_text: str) -> set:
+    m = re.search(r"N[eé]v[ \t]*:[ \t]*([^\n]*)", email_text or "", re.I)
+    return {w.strip(".,").lower() for w in (m.group(1).split() if m else [])}
+
+
+def _fix_given_names(data: dict, notes: list, email_text: str = ""):
     name = str(data.get("vevo_nev", "")).strip()
     if not name or not _NAMES:
         return
@@ -159,13 +179,14 @@ def _fix_given_names(data: dict, notes: list):
     # Magyar névsorrend: vezetéknév elöl, utána keresztnév(ek). Asszonynév: "Kovács Istvánné".
     changed = False
     known = 0
+    em_words = _email_name_words(email_text)
     for i in range(1, len(parts)):
         w = parts[i]
         base, suffix = _given_base(w)
-        if base in _NAMES:
-            known += 1
+        if base in _NAMES or base in BECENEVEK or w.lower() in em_words:
+            known += 1  # ismert név, becenév, vagy a VCC levélben is pontosan így áll
             continue
-        cands = (difflib.get_close_matches(base, COMMON, n=1, cutoff=0.6)
+        cands = (difflib.get_close_matches(base, COMMON, n=1, cutoff=AUTOFIX_RATIO)
                  or difflib.get_close_matches(base, list(_NAMES), n=1, cutoff=0.85))
         if cands:
             c = cands[0]
@@ -176,7 +197,10 @@ def _fix_given_names(data: dict, notes: list):
             known += 1
             log.info("Keresztnév javítva: %s -> %s", w, parts[i])
         else:
-            sugg = difflib.get_close_matches(base, COMMON + list(_NAMES), n=3, cutoff=0.5)
+            # előbb a gyakori nevek közül (Kirenc -> Ferenc), utána a teljes jegyzékből
+            sugg = difflib.get_close_matches(base, COMMON, n=2, cutoff=0.6)
+            sugg += [x for x in difflib.get_close_matches(base, list(_NAMES), n=3, cutoff=0.5) if x not in sugg]
+            sugg = sugg[:3]
             if sugg:
                 notes.append(f"furcsa keresztnév: {w} (talán {'/'.join(sugg)})")
     if changed:
@@ -208,7 +232,7 @@ def validate(data: dict, email_text: str = "") -> list:
     if not data.get("van_rendeles", True):
         return notes
     _fix_town(data, notes)
-    _fix_given_names(data, notes)
+    _fix_given_names(data, notes, email_text)
     _compare_email_name(data, email_text, notes)
     cim = str(data.get("cim", "")).strip()
     if not cim:
