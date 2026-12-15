@@ -14,7 +14,7 @@ for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "av",
 a = Analysis(["../run_agent.py"], pathex=[".."], datas=datas, binaries=binaries,
              hiddenimports=hiddenimports + ["agent.sinks.google_sheets", "agent.sinks.csv_sink",
                                             "agent.sinks.excel_online", "agent.dashboard", "agent.stats",
-                                            "agent.usage_limits"],
+                                            "agent.usage_limits", "agent.sheet_sync"],
              excludes=["tkinter", "matplotlib", "IPython"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="RendelesAgent",

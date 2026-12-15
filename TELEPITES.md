@@ -140,7 +140,9 @@ Mit mutat:
 **Rendelések fül** (0.6.5-től): minden ügyfél egy kártyán a táblázat összes adatával (státusz, név, telefon,
 cím, termék, ár, döntő válasz, ellenőrizendő), szűrés napra és státuszra, kereső, másolás gombok, letöltés
 Excelben megnyitható fájlba, statisztikák (rendelések értéke, átlag, top termékek) és ügyfél-előzmény
-(azonos telefonszám alapján: hányszor hívták, mit rendelt). Ez helyi adatból dolgozik, nem használ Claude-ot.
+(azonos telefonszám alapján: hányszor hívták, mit rendelt). 0.6.7-től a lista közvetlenül a Google táblázatból jön (percenként frissül, + „Frissítés a táblázatból” gomb), így a
+kézzel beírt vagy javított sorok is látszanak; a helyi adatok (döntő válasz, hangfelvétel) a Gmail
+üzenetazonosító alapján kapcsolódnak hozzá. Claude-ot nem használ.
 
 Beállítások a config.yaml `dashboard:` részében (port, árfolyam). Ha az agent nem fut, az ikon a korábbi
 adatokat akkor is megmutatja (csak megtekintés).

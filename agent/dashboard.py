@@ -81,6 +81,30 @@ def _audio_path(message_id: str):
     return None
 
 
+_sync = {"obj": None, "tried": False}
+
+
+def _sheet_sync():
+    """A Rendelések nézet a Google táblázatból olvas, ha az a kimenet (és az agent fut, mert annak van gspread-je)."""
+    if _sync["tried"]:
+        return _sync["obj"]
+    _sync["tried"] = True
+    cfg = _cfg()
+    out = cfg.get("output") or {}
+    d = cfg.get("dashboard") or {}
+    if out.get("type", "google_sheets") != "google_sheets" or not d.get("orders_from_sheet", True):
+        return None
+    try:
+        from .sheet_sync import SheetSync
+        s = SheetSync(out.get("google_sheets") or {})
+        if s.enabled:
+            import gspread  # noqa: F401  (a csak-felület programban nincs, ott helyi adat marad)
+            _sync["obj"] = s
+    except Exception as e:  # noqa: BLE001
+        log.info("Táblázat-szinkron nem elérhető: %s", e)
+    return _sync["obj"]
+
+
 def _retry(message_id: str) -> bool:
     if not STATS.db or not re.fullmatch(r"[\w-]+", message_id or ""):
         return False
@@ -134,8 +158,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, STATS.calls(int(q.get("limit", 100)), int(q.get("offset", 0)),
                                                    q.get("filter", ""), q.get("q", "")))
             if u.path == "/api/orders":
-                return self._send(200, STATS.orders(q.get("since", ""), q.get("filter", ""), q.get("q", ""),
-                                                    int(q.get("limit", 500))))
+                sync = _sheet_sync()
+                if sync and q.get("source") != "local":
+                    return self._send(200, sync.orders(STATS, q.get("since", ""), q.get("filter", ""), q.get("q", ""),
+                                                       force=q.get("force") == "1"))
+                return self._send(200, {"source": "local", "rows": STATS.orders(
+                    q.get("since", ""), q.get("filter", ""), q.get("q", ""), int(q.get("limit", 500)))})
             if u.path == "/api/call":
                 c = STATS.call(q.get("id", ""))
                 if c:

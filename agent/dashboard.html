@@ -202,7 +202,11 @@ details summary{cursor:pointer;color:var(--muted);font-weight:600}
       <input type="search" id="osearch" placeholder="Keresés: név, telefon, település, cím…">
       <button id="btnCsv" title="A szűrt lista letöltése Excelben megnyitható fájlként">⭳ Letöltés (Excel)</button>
     </div>
-    <div class="ocount" id="ocount"></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div class="ocount" id="ocount" style="flex:1"></div>
+      <span class="muted small" id="osrc"></span>
+      <button class="small" id="btnOref" style="padding:3px 10px">↻ Frissítés a táblázatból</button>
+    </div>
     <div class="ostats" id="ostats"></div>
   </section>
   <div id="olist"></div>
@@ -523,7 +527,7 @@ async function loadLog(){
 }
 
 // ---------- Rendelések nézet ----------
-let view="att", oDays="0", oFilter="", oSearch="", oKey="", ORD=[];
+let view="att", oDays="0", oFilter="", oSearch="", oKey="", ORD=[], OMETA={};
 const ROW_HIDE = new Set(["Checkbox","Gmail üzenetazonosító","Eredeti Gmail-tárgy","Hangfelvétel URL"]);
 function sinceFor(d){ if(d==="") return ""; const t=new Date(); t.setHours(0,0,0,0); t.setDate(t.getDate()-(+d));
   const p=n=>String(n).padStart(2,"0"); return `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`; }
@@ -532,15 +536,30 @@ function fmtPrice(v){ const n=+String(v??"").replace(/[^\d]/g,""); return n ? nf
 function rowVal(o, re){ const r=o.row||{}; for(const k in r) if(re.test(k)) return r[k]; return ""; }
 function oName(o){ const n=o.vevo_nev||o.email_name||""; return n && n!=="Nem rendelte meg!" ? n : "Ismeretlen név"; }
 function oAddr(o){ return [[o.iranyitoszam,o.telepules].filter(Boolean).join(" "), o.cim].filter(Boolean).join(", "); }
-function oMegj(o){ return o.megjegyzes || (o.dontes&&o.dontes.ugyfel_valasza ? "" : rowVal(o,/^Megjegyz/i)) || ""; }
+function oMegj(o){
+  let m = o.megjegyzes || (o.dontes&&o.dontes.ugyfel_valasza ? "" : rowVal(o,/^Megjegyz/i)) || "";
+  if(o.dontes&&o.dontes.ugyfel_valasza) m = m.split(" | ").filter(x=>!/^(Igen|Válasz)\b.*V: „/.test(x)).join(" | ");
+  if(o.bizonytalan) m = m.split(" | ").filter(x=>!/^Ellenőrizni:/.test(x)).join(" | ");
+  return m; }
 function dayLabel(iso){ const d=new Date(iso), t=new Date(); t.setHours(0,0,0,0); const dd=new Date(d); dd.setHours(0,0,0,0);
   const diff=Math.round((t-dd)/864e5); const s=d.toLocaleDateString("hu-HU",{month:"long",day:"numeric",weekday:"long"});
   return diff===0?"Ma · "+s: diff===1?"Tegnap · "+s : s; }
-async function loadOrders(force){
-  const url=`/api/orders?since=${sinceFor(oDays)}&filter=${encodeURIComponent(oFilter)}&q=${encodeURIComponent(oSearch)}`;
-  const rows=await (await fetch(url)).json(); const key=JSON.stringify(rows);
+async function loadOrders(force, fromSheet){
+  const url=`/api/orders?since=${sinceFor(oDays)}&filter=${encodeURIComponent(oFilter)}&q=${encodeURIComponent(oSearch)}${fromSheet?"&force=1":""}`;
+  const j=await (await fetch(url)).json(); OMETA=Array.isArray(j)?{source:"local"}:j; const rows=Array.isArray(j)?j:(j.rows||[]);
+  renderOSrc();
+  const key=JSON.stringify(rows);
   if(!force && key===oKey) return; oKey=key; ORD=rows; renderOrders();
 }
+function renderOSrc(){
+  const m=OMETA; let t="";
+  if(m.source==="sheet"){ const ago=m.fetched_at?Math.max(0,Math.round(Date.now()/1000-serverSkew-m.fetched_at)):null;
+    t = `Forrás: Google táblázat${m.worksheet?" ("+esc(m.worksheet)+")":""}${ago!=null?` · frissítve ${ago<60?ago+" mp":Math.round(ago/60)+" perce"}`:""} · percenként frissül`;
+    if(m.error) t += ` · <span style="color:var(--red)">${esc(m.error)}</span>`;
+  } else t = "Forrás: helyi adatok (a táblázatot csak a futó agent tudja olvasni)";
+  $("#osrc").innerHTML=t; $("#btnOref").style.display = m.source==="sheet"?"":"none";
+}
+function sheetLink(o){ if(!OMETA.sheet_url||!o.sheet_row) return ""; return `${OMETA.sheet_url}#gid=${OMETA.gid||0}&range=A${o.sheet_row}`; }
 function renderOStats(){
   const n=ORD.length; if(!n){ $("#ostats").innerHTML=""; return; }
   const k=ORD.filter(o=>o.statusz==="Kérte"); const sum=k.reduce((a,o)=>a+(+String(o.ar||"").split(",")[0].replace(/\D/g,"")||0),0);
@@ -570,12 +589,14 @@ function openCustomer(o){
   const e=o.elozmeny||{lista:[]};
   $("#dTitle").textContent=oName(o); $("#dSub").textContent=[fmtPhone(o.telefon), oAddr(o)].filter(Boolean).join(" · ");
   const tile=(v,l)=>`<div class="tile"><div class="v" style="font-size:22px">${v}</div><div class="l">${l}</div></div>`;
+  const sl=x=>OMETA.sheet_url&&x.sor?`${OMETA.sheet_url}#gid=${OMETA.gid||0}&range=A${x.sor}`:"";
   let h=`<div class="tiles">${tile(e.hivasok,"hívás")}${tile(e.rendelesek,"rendelés")}${tile(nf.format(e.osszeg||0)+" Ft","összesen rendelt")}${tile(e.elso?hhmm(e.elso):"–","első hívás")}</div>
-    <h3>Előzmények</h3><div class="tl">` + e.lista.map(x=>`<div class="it" data-open="${esc(x.id)}"><span class="muted">${hhmm(x.datum)}</span>
+    <h3>Előzmények</h3><div class="tl">` + e.lista.map(x=>`<div class="it" ${x.id?`data-open="${esc(x.id)}"`:sl(x)?`data-href="${esc(sl(x))}"`:""}><span class="muted">${hhmm(x.datum)}</span>
       <span>${esc(x.termek||"–")}${x.ar?` <span class="muted">· ${esc(fmtPrice(x.ar))}</span>`:""}</span><span class="st ${stClass({result:"ok",statusz:x.statusz})}">${esc(x.statusz||"–")}</span></div>`).join("") + `</div>
     <div class="muted small" style="margin-top:10px">Ugyanaz az ügyfél: azonos telefonszám, vagy ha az hiányzik, azonos név és irányítószám. Egy sorra kattintva megnyílik az a hívás.</div>`;
   $("#dBody").innerHTML=h;
   $("#dBody").querySelectorAll("[data-open]").forEach(a=>a.onclick=()=>openCall(a.dataset.open));
+  $("#dBody").querySelectorAll("[data-href]").forEach(a=>a.onclick=()=>window.open(a.dataset.href,"_blank"));
   $("#drawer").classList.add("open"); $("#scrim").classList.add("open");
 }
 
@@ -602,8 +623,9 @@ function renderOrders(){
       ${(o.termek||o.ar)?`<div class="prod"><span>${esc(o.termek||"")}</span><b>${esc(fmtPrice(o.ar||rowVal(o,/^Ár$/)))}</b></div>`:""}
       ${d.ugyfel_valasza?`<div class="q">${d.operator_kerdes?`„${esc(d.operator_kerdes)}”<br>`:""}<b>Ügyfél${d.valasz_idopont?" ["+esc(d.valasz_idopont)+"]":""}: „${esc(d.ugyfel_valasza)}”</b></div>`:""}
       ${o.bizonytalan?`<div class="chk">⚑ Ellenőrizni: ${esc(o.bizonytalan)}</div>`:""}
-      ${megj&&!o.bizonytalan?`<div class="mj">${esc(megj)}</div>`:""}
-      <div class="acts"><button data-open="${esc(o.message_id)}">▶ Hallgatás és átirat</button>
+      ${megj?`<div class="mj">${esc(megj)}</div>`:""}
+      <div class="acts">${o.message_id?`<button data-open="${esc(o.message_id)}">▶ Hallgatás és átirat</button>`:""}
+        ${sheetLink(o)?`<a class="btn" style="font-size:12px;padding:4px 9px" target="_blank" rel="noopener" href="${sheetLink(o)}">▦ ${o.sheet_row}. sor a táblázatban</a>`:""}
         <button data-copyall="${i}">Adatok másolása</button></div>
       <details><summary>Minden oszlop a táblázatból</summary><div class="allf">${all||'<div class="muted">nincs elmentve (régebbi hívás)</div><div></div>'}</div></details>
     </div>`;
@@ -638,6 +660,7 @@ $("#tabs").onclick = e => { const b=e.target.closest("button"); if(!b) return; v
   $("#vAtt").style.display = view==="att"?"":"none"; $("#vRend").style.display = view==="rend"?"":"none";
   if(view==="rend") loadOrders(true); };
 setInterval(()=>{ if(view==="rend") loadOrders(false); }, 5000);
+$("#btnOref").onclick = async()=>{ await loadOrders(true, true); toast("Frissítve a táblázatból"); };
 
 $("#rows").onclick = e => { const tr=e.target.closest("tr[data-id]"); if(tr) openCall(tr.dataset.id); };
 $("#dClose").onclick = closeDrawer; $("#scrim").onclick = closeDrawer;
