@@ -28,7 +28,7 @@ SYSTEM = (
     "kolléga visszahívja), a státusz 'Egyeztetni', és a megjegyzésbe írd az okát. "
     "STÁTUSZ SZABÁLY (külön kérdés az adatoktól!): 'Kérte' CSAK akkor, ha az ügyfél egyértelműen igent "
     "mondott a rendelésre ÉS az átvételre, és utána semmi nem mond ennek ellent. Ha igent mondott, de "
-    "ellentmondó dolog hangzik el (pl. 'nem tudok menni', nem lesz otthon, meggondolja, másnak kell "
+    "ellentmondó dolog hangzik el (pl. nem lesz otthon, meggondolja, másnak kell "
     "megkérdeznie), a státusz 'Egyeztetni', a megjegyzésbe az ok. Ha a felvételből nem dönthető el, "
     "rendelt-e, 'Bizonytalan'. Ha nemet mondott, 'Elutasítja' és van_rendeles hamis. Az, hogy egy név "
     "vagy cím rosszul érthető, NEM teszi kétessé a rendelést: az csak adat-ellenőrzés. "
@@ -43,8 +43,8 @@ SYSTEM = (
     "első 'amennyiben küldhetem önnek a csomagot, erősítse meg igennel'), NEM az átvételi kérdés ('számíthatunk "
     "rá, hogy átveszi?') és nem a bővítési ajánlat; ne fogalmazd át, ne találj ki kérdést; a 'valasz_idopont' az "
     "erre adott válasz [p:mm] ideje. TERMÉK ÉS ÁR: a VÉGSŐ, az ügyfél által utoljára elfogadott csomag számít. Ha "
-    "az ügyfél előbb elutasít egy bővítést, de a hívás végén az operátor mégis a nagyobb csomaggal zár, és az "
-    "ügyfél nem mond ellent, az ellentmondásos: 'Egyeztetni', egyeztetes_oka 'ár/mennyiség'. EGYEZTETÉS OKA: "
+    "az ügyfél előbb elutasít egy bővítést, de a hívás végén az operátor mégis a nagyobb csomaggal zár, az "
+    "ügyfél szava számít (alapcsomag, alapár), ez nem ok az egyeztetésre (lásd DÖNTÉSI SZABÁLYOK 3). EGYEZTETÉS OKA: "
     "'cím hiányos' csak akkor, ha az irányítószám, a település, a közterület vagy a házszám TÉNYLEG hiányzik "
     "(emelet/ajtó hiánya nem az); ha minden megvan, a cím nem ok az egyeztetésre. KIÉRTÉKELÉS: a "
     "'kiertekeles' mezőbe csak az ügyfél által TÉNYLEGESEN kimondott kifogásokat és kérdéseket írd (szó szerinti "
@@ -55,6 +55,44 @@ SYSTEM = (
     "valójában 5 990 Ft, nem szállítási díj (a szállítás díjtalan)."
 )
 
+
+# A 2026-12-16-i átvizsgálás (415 megjelölt sor kézi átnézése) tanulságai: ezek a helyzetek fölöslegesen
+# kerültek Egyeztetni/Bizonytalan státuszba. Mindkét MI (kinyerés és második ellenőrzés) megkapja.
+DONTESI_SZABALYOK = (
+    " DÖNTÉSI SZABÁLYOK (tapasztalatból, a pontosságot nem lazítják): "
+    "(1) ÁTVÉTEL: az UTOLSÓ átvételi kérdésre adott választ nézd (ha a robot újra rákérdez, pl. 'próbálja "
+    "mindenképp átvenni, rendben?', az arra adott 'igen'/'rendben' számít). Az átirat a kérdést csonkán is "
+    "hozhatja: a kérdés utáni első ügyfélmondatot keresd meg, mielőtt 'nincs válasz'-t mondasz. IGENNEK számít "
+    "az igen + gyakorlati megjegyzés: 'igen, csak telefonáljanak előtte', 'délután 3 után', 'a párom / a "
+    "feleségem / a szomszéd veszi át', 'mindig itthon vagyok', 'itthon vagyok, nem tudok menni' (mozgásában "
+    "korlátozott, de otthon van), 'lassan érek a kapuhoz', 'igen, csak leteszem' (a hívás befejezése); az igen "
+    "után a termékről, fizetésről, csalóktól való félelemről szóló mondat sem teszi kétessé. Az a feltétel sem "
+    "kétség, ami maga az ígért szállítási idő ('ha 1-2 napon belül megjön'). KÉTES marad: nincs hallható "
+    "válasz, 'nem tudom', 'nem leszek otthon', 'ha itthon leszek', 'majd meglátjuk', 'csak jövő héten', "
+    "konkrét nap kizárása, ami az 1-2 munkanapba eshet. A robot 'köszönöm a megerősítést' mondata ÖNMAGÁBAN "
+    "nem bizonyítja az igent (válasz nélkül is mondja). "
+    "(2) VISSZAHÍVÁS csak akkor, ha a ROBOT ténylegesen visszahívást ígér a hívás végén (tipikusan: 'ebben az "
+    "esetben a kolléganőm pár percen belül visszahívja, maradjon a telefon közelében'). NEM visszahívás: a "
+    "robot kérdést hárító sablonmondata ('erre a kollégám a visszahíváskor válaszol') ha utána a hívás normál "
+    "zárással folytatódik és az átvételre igen jött; az ügyfél kérése, hogy a futár hívja fel előtte (az "
+    "megjegyzés); az ügyfél terve, hogy később még rendel. Ilyenkor az egyeztetes_oka ne legyen "
+    "'visszahívás/időpont', és a megjegyzésbe ne írd a 'visszahív' szót. "
+    "(3) DARABSZÁM: a TÁRGY és a levél ára csak a kampány alapára. Ha az ügyfél a bővítést (2 db / dupla "
+    "csomag) elfogadta, és a robot azzal zárt, a nagyobb csomag és ár a helyes, NEM ellentmondás. Ha az ügyfél "
+    "a bővítést elutasította ('nem kérem', 'elég egy', 'csak ezt', 'majd később, ha beválik'), de a robot "
+    "gépiesen a nagyobb csomaggal zárt, az ügyfél szava számít: az alapcsomag és alapár, ez NEM ellentmondás "
+    "(az ügyfél soha nem kaphat többet, mint amit vállalt). Egyetlen elhallott árszám ('9.090', '5090', '599 "
+    "forint'), ha előtte/utána a szokásos ár hangzik el, nem ellentmondás. Valódi ellentmondás csak az, ha az "
+    "ügyfél a nagyobb csomagot fogadta el, és a robot a kisebbel zárt (vagy fordítva, a bővítésre nem volt "
+    "érthető válasz): ilyenkor a termék/ár a KISEBB csomag legyen, és írd le az ellentmondást. "
+    "(4) RENDELÉS: ha a rendelési igen nem hallható, de az ügyfél utána készségesen megadja a nevét és címét, "
+    "a bővítésről nyilatkozik és az átvételre igent mond, a rendelés megvan ('igen'). Ha az első igen után "
+    "kifejezetten visszamondja ('nem tartok rá igényt', 'hagyjuk', 'nem kérek semmit') és adatot sem ad, az "
+    "'nem'. A 'nem kérdem, köszönöm' a 'nem kérem' elhallása. 'Megpróbálom', 'jó, megpróbáljuk' = igen. "
+    "(5) CÍM: a házszámot és az irányítószámot a megismétlésnél is keresd meg, mielőtt hiányzónak jelölöd. "
+    "Az elhallott utca- és településnevet ('Azekas' -> Fazekas, 'Sző út' -> Fő út) a létező névre javítsd, "
+    "ha az irányítószám és a település biztos. A név írásmódja (Daróci/Daróczi) nem ok Egyeztetnire."
+)
 
 
 def _status_examples_block() -> str:
@@ -69,6 +107,9 @@ def _status_examples_block() -> str:
     return ("\n\n<korabbi_statusz_javitasok>\nA felhasználó korábbi hívásoknál ezeket a döntéseket javította kézzel "
             "(zárójelben a döntő kérdés és válasz abból a hívásból). Ezek csak példák: a mostani döntés a mostani "
             f"átiraton múlik, de a hasonló helyzeteket ugyanígy ítéld meg:\n{ex}\n</korabbi_statusz_javitasok>")
+
+
+SYSTEM = SYSTEM + DONTESI_SZABALYOK
 
 
 def _user_msg(transcript: str, email_text: str = "", subject: str = "") -> str:
@@ -96,15 +137,15 @@ VERIFY_SYSTEM = (
     "rosszul érthető cím, név, ár ADAT-hiba, nem a rendelés kérdése: emiatt NE mondj 'nem egyértelmű'-t. "
     "'nem', ha a rendelési kérdésre nemet mondott (és utána sem mondott igent), vagy kifejezetten "
     "visszamondta a rendelést. 'nem egyértelmű' csak akkor, ha valóban nem dönthető el, hogy kéri-e (pl. "
-    "kitérő válasz, 'majd meglátom', 'nem tudok menni', 'meg kell kérdeznem'). Udvariassági 'igen' (pl. 'hall "
+    "kitérő válasz, 'majd meglátom', 'meg kell kérdeznem'). Udvariassági 'igen' (pl. 'hall "
     "engem? - igen') nem számít. Az idézeteket szó szerint, javítás nélkül másold ki, pontosan úgy, ahogy az "
     "átiratban állnak. Az 'atveteli_valasz' csak akkor töltsd ki, ha az ügyfél válasza az átvételi kérdésre "
     "TÉNYLEG szerepel az átiratban (ha a felvétel a kérdés közben ér véget, vagy a válasz nem hallható, üres). "
     "A 'vegleges_ar' az utoljára elfogadott csomag teljes ára forintban, csak számjegyekkel (pl. 9990, 17990); "
     "az elhallott árakat értelmezd (pl. '599 forint' = 5990, a szállítás díjtalan); "
     "ha a hívás végén az operátor más csomaggal/árral zár, mint amit az ügyfél elfogadott, írd le az "
-    "'ar_ellentmondas' mezőbe röviden, különben üres."
-)
+    "'ar_ellentmondas' mezőbe röviden, különben üres (ha nincs ellentmondás, ne írj bele semmit)."
+) + DONTESI_SZABALYOK
 VERIFY_SCHEMA = {
     "type": "object",
     "properties": {

@@ -288,6 +288,16 @@ def _use_verified_quotes(data: dict, transcript: str, v: dict):
                 data["valasz_idopont"] = v["valasz_idopont"]
 
 
+_NO_CONFLICT = re.compile(r"^\W*(nincs|nem volt|nem áll fenn|-|–|n/a)\b[^.;]*\W*$", re.I)
+
+
+def _conflict_text(v: dict) -> str:
+    """A második ellenőrzés ár-/darab-ellentmondása; üres, ha nincs (a modell néha azt írja bele, hogy 'nincs
+    ellentmondás' - ez nem ellentmondás)."""
+    t = str((v or {}).get("ar_ellentmondas", "") or "").strip()
+    return "" if not t or _NO_CONFLICT.match(t) else t
+
+
 def _status_guard(data: dict, cfg: dict = None):
     """'Kérte' csak bizonyított igen esetén: az operátor rendelési kérdése és az ügyfél igenje szó szerint
     elhangzott, a független második ellenőrzés is igent mond, és az átvételi kérdésre is van válasz.
@@ -329,7 +339,7 @@ def _status_guard(data: dict, cfg: dict = None):
     oka = str(data.get("egyeztetes_oka", "") or "").lower()
     rules = (cfg or {}).get("rules") or {}
     v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
-    ar_ok = bool(v_ar and ar and v_ar == ar and not str(v.get("ar_ellentmondas", "") or "").strip())
+    ar_ok = bool(v_ar and ar and v_ar == ar and not _conflict_text(v))
     # A modell olyan ok miatt tette Egyeztetnire, ami valójában rendben van -> elbírálás Kérteként
     # (utána ugyanazok a szigorú Kérte-feltételek jönnek: idézetek, második ellenőrzés, átvétel, ár, cím).
     if st.lower() == "egyeztetni" and (
@@ -367,7 +377,12 @@ def _status_guard(data: dict, cfg: dict = None):
         _add_note(data, "az átvételi kérdésre nincs válasz a felvételen")
         return
     # Ár / csomag: a független ellenőrzés szerinti végső ár
-    ellent = str(v.get("ar_ellentmondas", "") or "").strip()
+    ellent = _conflict_text(v)
+    if ellent and v_ar and ar and v_ar == ar and _smaller_on_conflict(rules):
+        # Darab-ellentmondás (pl. elfogadta a 2 db-ot, a robot 1 db-bal zárt): a felhasználó szabálya szerint
+        # a kisebb csomag megy; mindkét MI ugyanazt a (kisebb) árat adta. Nem kell egyeztetni, csak jelöljük.
+        _add_note(data, f"DARAB: a kisebb csomag ment ({ellent})")
+        ellent = ""
     if (v_ar and ar and v_ar != ar) or ellent:
         data["statusz"] = "Egyeztetni"
         _add_note(data, "csomag/ár ellentmondásos" + (f": {ellent}" if ellent else
@@ -385,6 +400,12 @@ def _status_guard(data: dict, cfg: dict = None):
         for k in ("megjegyzes", "bizonytalan"):
             parts = [p.strip() for p in re.split(r";\s*", str(data.get(k, "") or ""))]
             data[k] = "; ".join(p for p in parts if p and not re.search(r"[aá]tv[eé]t|[aá]tveszi", p, re.I))
+
+
+def _smaller_on_conflict(rules: dict) -> bool:
+    """config: rules.darab_ellentmondas: 'kisebb' = darab-ellentmondásnál a kisebb csomag megy, Egyeztetni nélkül;
+    'egyeztetni' (alap) = ember dönt."""
+    return str((rules or {}).get("darab_ellentmondas", "egyeztetni") or "").strip().lower() == "kisebb"
 
 
 _CALLBACK = re.compile(r"vissza\s*h[ií]v|visszah[ií]v", re.I)
@@ -416,7 +437,7 @@ def _price_guard(data: dict, email_text: str):
         return
     v = data.get("_ellenorzes") or {}
     if (_digits(v.get("vegleges_ar")) and _digits(v.get("vegleges_ar")) == _digits(data.get("ar"))
-            and not str(v.get("ar_ellentmondas", "") or "").strip()):
+            and (not _conflict_text(v) or "DARAB:" in str(data.get("megjegyzes", "")))):
         return
     m = re.search(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si\s+[aá]r\s*:\s*([\d .]+)", email_text or "", re.I)
     lev = re.sub(r"\D", "", m.group(1)) if m else ""
@@ -486,6 +507,16 @@ def _snap_prices(data: dict, email_text: str, subject: str = ""):
 def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
     _snap_prices(data, email_text, subject)
+    if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
+        # Az irányítószám/település pótlása (pl. egyetlen irányítószámú település) MÉG a státuszdöntés előtt,
+        # különben a "cím nem teljes" miatt Egyeztetni lesz egy valójában teljes cím.
+        try:
+            from .validate import _fix_town, _load
+            _load()
+            if str(data.get("telepules", "") or "").strip() or str(data.get("iranyitoszam", "") or "").strip():
+                _fix_town(data, [], email_text)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Irányítószám-pótlás sikertelen: %s", e)
     _status_guard(data, cfg)
     _price_guard(data, email_text)
     if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):

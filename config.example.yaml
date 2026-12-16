@@ -196,6 +196,10 @@ rules:
   callback_label: 'VISSZAHÍVNI'
   # Ha megadod (pl. 'Visszahívni'), a státusz is ez lesz (a lap legördülő listájában is szerepelnie kell).
   callback_status: ''
+  # Darab-ellentmondás: az ügyfél elfogadta a nagyobb csomagot (pl. 2 db), de a robot a kisebbel zárt (vagy a
+  # bővítésre nem volt érthető válasz). 'egyeztetni' = ember dönt (Egyeztetni); 'kisebb' = a kisebb csomag megy
+  # Kérte státusszal, a Megjegyzésbe 'DARAB: ...' kerül. (Ha a bővítést ELUTASÍTOTTA, mindig az alapcsomag megy.)
+  darab_ellentmondas: 'egyeztetni'
 
 runtime:
   state_db: data/state.sqlite
