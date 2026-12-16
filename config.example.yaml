@@ -196,6 +196,10 @@ rules:
   callback_label: 'VISSZAHÍVNI'
   # Ha megadod (pl. 'Visszahívni'), a státusz is ez lesz (a lap legördülő listájában is szerepelnie kell).
   callback_status: ''
+  # Nem kérte (Barna szabálya, 2026-12-16): ha a felvétel megszakad, ha az ügyfél nem erősíti meg az átvételt,
+  # vagy ha a cím el sem hangzik, a hívás Elutasítja státuszt kap, a Megjegyzés elején 'NEM KÉRTE: <ok>'.
+  # Ahol a robot visszahívást ígért, az marad Egyeztetni + VISSZAHÍVNI. false = a régi működés (Egyeztetni).
+  nem_kerte_szabaly: true
 
 runtime:
   state_db: data/state.sqlite

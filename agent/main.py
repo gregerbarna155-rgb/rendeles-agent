@@ -288,7 +288,58 @@ def _use_verified_quotes(data: dict, transcript: str, v: dict):
                 data["valasz_idopont"] = v["valasz_idopont"]
 
 
+_NO_CONFLICT = re.compile(r"^\W*(nincs|nem volt|nem áll fenn|-|–|n/a)\b[^.;]*\W*$", re.I)
+
+
+def _conflict_text(v: dict) -> str:
+    """A második ellenőrzés ár-/darab-ellentmondása; üres, ha nincs (a modell néha azt írja bele, hogy 'nincs
+    ellentmondás' - ez nem ellentmondás)."""
+    t = str((v or {}).get("ar_ellentmondas", "") or "").strip()
+    return "" if not t or _NO_CONFLICT.match(t) else t
+
+
 def _status_guard(data: dict, cfg: dict = None):
+    _status_guard_core(data, cfg)
+    _nem_kerte(data, cfg)
+
+
+def _robot_callback(data: dict) -> bool:
+    return (str(data.get("egyeztetes_oka", "") or "").strip().lower() == "visszahívás/időpont"
+            or bool(_CALLBACK.search(str(data.get("megjegyzes", "") or ""))))
+
+
+def _nem_kerte(data: dict, cfg: dict = None):
+    """A felhasználó szabálya (2026-12-16): ha a felvétel megszakad, ha az ügyfél nem erősíti meg az átvételt,
+    vagy ha a cím el sem hangzik, a hívás NEM rendelés (Elutasítja), az ok a Megjegyzés elején.
+    Csak a második ellenőrzés kifejezett jelzése alapján, és nem azoknál, ahol a robot visszahívást ígért
+    (azok VISSZAHÍVNI jelölést kapnak). config: rules.nem_kerte_szabaly: false kikapcsolja."""
+    rules = (cfg or {}).get("rules") or {}
+    if not rules.get("nem_kerte_szabaly", True) or "valasz_jelentese" not in data:
+        return
+    st = str(data.get("statusz", "") or "").strip().lower()
+    if st not in ("egyeztetni", "bizonytalan") or _robot_callback(data):
+        return
+    v = data.get("_ellenorzes") or {}
+    okok = []
+    if v.get("felvetel_megszakad") is True:
+        okok.append("a felvétel megszakad")
+    atv = str(v.get("atvetel", "") or "").strip().lower()
+    if atv and atv != "igen":
+        valasz = str(v.get("atveteli_valasz", "") or "").strip()
+        okok.append("az átvételt nem erősítette meg" + (f" ({atv}" + (f": „{valasz[:60]}”" if valasz else "") + ")"))
+    if str(v.get("cim_elhangzott", "") or "").strip().lower() == "nem" and not _address_complete(data):
+        okok.append("a cím nem hangzott el")
+    if not okok:
+        return
+    log.info("Nem kérte (%s): %s -> Elutasítja", "; ".join(okok), data.get("statusz"))
+    data["statusz"] = "Elutasítja"
+    data["van_rendeles"] = False
+    megj = str(data.get("megjegyzes", "") or "").strip()
+    data["megjegyzes"] = "; ".join(x for x in ["NEM KÉRTE: " + "; ".join(okok), megj] if x)
+    data["bizonytalan"] = ""
+
+
+def _status_guard_core(data: dict, cfg: dict = None):
     """'Kérte' csak bizonyított igen esetén: az operátor rendelési kérdése és az ügyfél igenje szó szerint
     elhangzott, a független második ellenőrzés is igent mond, és az átvételi kérdésre is van válasz.
     Ha minden rendben van, és csak a modell gondolta hiányosnak a (valójában teljes) címet: Kérte."""
@@ -329,7 +380,7 @@ def _status_guard(data: dict, cfg: dict = None):
     oka = str(data.get("egyeztetes_oka", "") or "").lower()
     rules = (cfg or {}).get("rules") or {}
     v_ar, ar = _digits(v.get("vegleges_ar")), _digits(data.get("ar"))
-    ar_ok = bool(v_ar and ar and v_ar == ar and not str(v.get("ar_ellentmondas", "") or "").strip())
+    ar_ok = bool(v_ar and ar and v_ar == ar and not _conflict_text(v))
     # A modell olyan ok miatt tette Egyeztetnire, ami valójában rendben van -> elbírálás Kérteként
     # (utána ugyanazok a szigorú Kérte-feltételek jönnek: idézetek, második ellenőrzés, átvétel, ár, cím).
     if st.lower() == "egyeztetni" and (
@@ -366,8 +417,18 @@ def _status_guard(data: dict, cfg: dict = None):
         data["statusz"] = "Egyeztetni"
         _add_note(data, "az átvételi kérdésre nincs válasz a felvételen")
         return
+    atv_jel = str(v.get("atvetel", "") or "").strip().lower()
+    if atv_jel and atv_jel != "igen":
+        data["statusz"] = "Egyeztetni"
+        _add_note(data, f"átvétel: {atv_jel}")
+        return
     # Ár / csomag: a független ellenőrzés szerinti végső ár
-    ellent = str(v.get("ar_ellentmondas", "") or "").strip()
+    ellent = _conflict_text(v)
+    zaras = str(v.get("robot_zarasa_elter", "") or "").strip()
+    if not ellent and zaras and str(v.get("bovites", "")).lower() in ("egyértelmű igen", "elutasította"):
+        # Az ügyfél egyértelműen döntött a bővítésről, a robot zárása tévesen mást mondott: az ügyfél szava
+        # számít (felhasználói szabály, 2026-12-16), csak jelöljük.
+        _add_note(data, f"DARAB: az ügyfél döntése szerint ({zaras})")
     if (v_ar and ar and v_ar != ar) or ellent:
         data["statusz"] = "Egyeztetni"
         _add_note(data, "csomag/ár ellentmondásos" + (f": {ellent}" if ellent else
@@ -416,7 +477,7 @@ def _price_guard(data: dict, email_text: str):
         return
     v = data.get("_ellenorzes") or {}
     if (_digits(v.get("vegleges_ar")) and _digits(v.get("vegleges_ar")) == _digits(data.get("ar"))
-            and not str(v.get("ar_ellentmondas", "") or "").strip()):
+            and not _conflict_text(v)):
         return
     m = re.search(r"[ÉE]rt[eé]k[eé]s[ií]t[eé]si\s+[aá]r\s*:\s*([\d .]+)", email_text or "", re.I)
     lev = re.sub(r"\D", "", m.group(1)) if m else ""
@@ -486,6 +547,16 @@ def _snap_prices(data: dict, email_text: str, subject: str = ""):
 def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> bool:
     """Irányítószám/utónév ellenőrzés; True, ha a sort ellenőrizendőként kell jelölni."""
     _snap_prices(data, email_text, subject)
+    if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
+        # Az irányítószám/település pótlása (pl. egyetlen irányítószámú település) MÉG a státuszdöntés előtt,
+        # különben a "cím nem teljes" miatt Egyeztetni lesz egy valójában teljes cím.
+        try:
+            from .validate import _fix_town, _load
+            _load()
+            if str(data.get("telepules", "") or "").strip() or str(data.get("iranyitoszam", "") or "").strip():
+                _fix_town(data, [], email_text)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Irányítószám-pótlás sikertelen: %s", e)
     _status_guard(data, cfg)
     _price_guard(data, email_text)
     if data.get("van_rendeles", True) and (cfg.get("validation") or {}).get("enabled", True):
