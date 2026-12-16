@@ -78,13 +78,14 @@ DONTESI_SZABALYOK = (
     "megjegyzés); az ügyfél terve, hogy később még rendel. Ilyenkor az egyeztetes_oka ne legyen "
     "'visszahívás/időpont', és a megjegyzésbe ne írd a 'visszahív' szót. "
     "(3) DARABSZÁM: a TÁRGY és a levél ára csak a kampány alapára. Ha az ügyfél a bővítést (2 db / dupla "
-    "csomag) elfogadta, és a robot azzal zárt, a nagyobb csomag és ár a helyes, NEM ellentmondás. Ha az ügyfél "
-    "a bővítést elutasította ('nem kérem', 'elég egy', 'csak ezt', 'majd később, ha beválik'), de a robot "
-    "gépiesen a nagyobb csomaggal zárt, az ügyfél szava számít: az alapcsomag és alapár, ez NEM ellentmondás "
-    "(az ügyfél soha nem kaphat többet, mint amit vállalt). Egyetlen elhallott árszám ('9.090', '5090', '599 "
-    "forint'), ha előtte/utána a szokásos ár hangzik el, nem ellentmondás. Valódi ellentmondás csak az, ha az "
-    "ügyfél a nagyobb csomagot fogadta el, és a robot a kisebbel zárt (vagy fordítva, a bővítésre nem volt "
-    "érthető válasz): ilyenkor a termék/ár a KISEBB csomag legyen, és írd le az ellentmondást. "
+    "csomag) EGYÉRTELMŰEN elfogadta ('legyen', 'igen, legyen', 'jó, legyen a kettő', 'kérem'), a bővített csomag "
+    "és ára a végső AKKOR IS, ha a robot a zárásban tévesen a kisebbet mondta ('egy darabot fogunk küldeni'): "
+    "ez NEM ellentmondás (a felhasználó szabálya). Ha a bővítést elutasította ('nem kérem', 'elég egy', 'csak "
+    "ezt', 'majd később, ha beválik'), de a robot gépiesen a nagyobbal zárt, az alapcsomag és alapár a végső, ez "
+    "sem ellentmondás. Egyetlen elhallott árszám ('9.090', '5090', '599 forint'), ha előtte/utána a szokásos ár "
+    "hangzik el, nem ellentmondás. Valódi ellentmondás (Egyeztetni) csak az, ha a bővítésre adott válasz NEM "
+    "egyértelmű ('lehet', 'lehet, igen', kérdés, nem hallható, zavaros), és a robot zárása mást mond: ilyenkor "
+    "írd le az ellentmondást. "
     "(4) RENDELÉS: ha a rendelési igen nem hallható, de az ügyfél utána készségesen megadja a nevét és címét, "
     "a bővítésről nyilatkozik és az átvételre igent mond, a rendelés megvan ('igen'). Ha az első igen után "
     "kifejezetten visszamondja ('nem tartok rá igényt', 'hagyjuk', 'nem kérek semmit') és adatot sem ad, az "
@@ -157,9 +158,24 @@ VERIFY_SCHEMA = {
         "indoklas": {"type": "string", "description": "Egy rövid mondat, ha nem 'igen'"},
         "vegleges_ar": {"type": "string", "description": "Az elfogadott csomag teljes ára Ft-ban, csak számjegyek"},
         "ar_ellentmondas": {"type": "string", "description": "Ellentmondás a csomag/ár körül, ha van; különben üres"},
+        "bovites": {"type": "string", "enum": ["nem volt", "egyértelmű igen", "elutasította", "nem egyértelmű"],
+                    "description": "Az ügyfél válasza a bővítési ajánlatra (több darab / dupla csomag)"},
+        "robot_zarasa_elter": {"type": "string",
+                               "description": "Ha a robot zárásában más darabszám/ár hangzik el, mint amit az ügyfél "
+                                              "egyértelműen elfogadott: röviden, pl. 'a robot 1 db-ot mondott'; különben üres"},
+        "atvetel": {"type": "string", "enum": ["igen", "feltételes", "nem", "nincs válasz", "nem hangzott el kérdés"],
+                    "description": "Az UTOLSÓ átvételi kérdésre adott válasz jelentése a DÖNTÉSI SZABÁLYOK (1) szerint"},
+        "felvetel_megszakad": {"type": "boolean",
+                               "description": "Igaz, ha a felvétel a beszélgetés közben ér véget (a robot záró "
+                                              "elköszönése előtt, pl. a cím bekérésénél vagy az átvételi kérdésnél)"},
+        "cim_elhangzott": {"type": "string", "enum": ["igen", "részben", "nem"],
+                           "description": "Elhangzott-e a felvételen a szállítási cím: igen = irányítószám vagy "
+                                          "település ÉS utca+házszám; részben = csak egy része vagy érthetetlen; "
+                                          "nem = az ügyfél egyáltalán nem mondott címet"},
     },
     "required": ["operator_kerdes", "ugyfel_valasza", "atveteli_valasz", "valasz_idopont", "dontes", "indoklas",
-                 "vegleges_ar", "ar_ellentmondas"],
+                 "vegleges_ar", "ar_ellentmondas", "bovites", "robot_zarasa_elter", "atvetel",
+                 "felvetel_megszakad", "cim_elhangzott"],
     "additionalProperties": False,
 }
 

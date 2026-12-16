@@ -35,30 +35,58 @@ def test_nincs_ellentmondas_szoveg_mellett_kerte():
     assert d["statusz"] == "Kérte"
 
 
-def test_darab_ellentmondas_alapbol_egyeztetni():
+def test_bizonytalan_bovites_egyeztetni():
     d = _data()
-    d["_ellenorzes"]["ar_ellentmondas"] = "2 db-ot fogadott el, a robot 1 db-bal zárt"
+    d["_ellenorzes"].update(ar_ellentmondas="a 2 db-ra 'lehet, igen', a robot 1 db-bal zárt", bovites="nem egyértelmű")
     apply_validation(CFG, d, "Értékesítési ár: 5990 Ft")
     assert d["statusz"] == "Egyeztetni"
 
 
-def test_darab_ellentmondas_kisebb_szaballyal_kerte():
-    d = _data()
-    d["_ellenorzes"]["ar_ellentmondas"] = "2 db-ot fogadott el, a robot 1 db-bal zárt"
-    apply_validation(dict(CFG, rules={"darab_ellentmondas": "kisebb"}), d, "Értékesítési ár: 5990 Ft")
+def test_egyertelmu_bovites_robot_kisebbel_zart_kerte_ket_darab():
+    d = _data(termek="2 db Spray", ar="9 990 Ft")
+    d["_ellenorzes"].update(vegleges_ar="9990", bovites="egyértelmű igen", robot_zarasa_elter="a robot 1 db-ot mondott")
+    apply_validation(CFG, d, "Értékesítési ár: 5990 Ft")
     assert d["statusz"] == "Kérte"
+    assert d["ar"] == "9 990 Ft"
     assert "DARAB:" in d["megjegyzes"]
 
 
-def test_darab_ellentmondas_kisebb_szaballyal_de_mas_ar_egyeztetni():
-    # ha a két MI más árat adott, nem tudjuk, melyik a kisebb csomag: ember dönt
-    d = _data(ar="9 990 Ft")
-    d["_ellenorzes"]["ar_ellentmondas"] = "2 db-ot fogadott el, a robot 1 db-bal zárt"
-    apply_validation(dict(CFG, rules={"darab_ellentmondas": "kisebb"}), d, "Értékesítési ár: 5990 Ft")
+def test_megszakadt_felvetel_elutasitja_okkal():
+    d = _data(statusz="Egyeztetni", egyeztetes_oka="cím hiányos", cim="", iranyitoszam="", telepules="")
+    d["_ellenorzes"].update(atveteli_valasz="", atvetel="nem hangzott el kérdés", felvetel_megszakad=True,
+                            cim_elhangzott="nem")
+    apply_validation(CFG, d, "")
+    assert d["statusz"] == "Elutasítja"
+    assert d["van_rendeles"] is False
+    assert d["megjegyzes"].startswith("NEM KÉRTE: a felvétel megszakad")
+
+
+def test_feltételes_atvetel_elutasitja():
+    d = _data()
+    d["_ellenorzes"].update(atveteli_valasz="Ha itthon leszek.", atvetel="feltételes")
+    d["_atirat"] = ATIRAT.replace("Igen, át tudom venni.", "Ha itthon leszek.")
+    apply_validation(CFG, d, "")
+    assert d["statusz"] == "Elutasítja"
+    assert "az átvételt nem erősítette meg (feltételes" in d["megjegyzes"]
+
+
+def test_visszahivas_marad_egyeztetni():
+    d = _data(statusz="Egyeztetni", egyeztetes_oka="visszahívás/időpont", megjegyzes="a kolléganő visszahívja")
+    d["_ellenorzes"].update(atveteli_valasz="", atvetel="nincs válasz")
+    apply_validation(CFG, d, "")
+    assert d["statusz"] == "Egyeztetni"
+    assert d["megjegyzes"].startswith("VISSZAHÍVNI")
+
+
+def test_nem_kerte_szabaly_kikapcsolhato():
+    d = _data()
+    d["_ellenorzes"].update(atveteli_valasz="", atvetel="nincs válasz")
+    apply_validation(dict(CFG, rules={"nem_kerte_szabaly": False}), d, "")
     assert d["statusz"] == "Egyeztetni"
 
 
-def test_atveteli_valasz_nelkul_egyeztetni():
+def test_regi_ellenorzes_uj_mezok_nelkul_egyeztetni():
+    # ha a második ellenőrzés nem adja az új mezőket (pl. hiba), marad a régi, óvatos működés
     d = _data()
     d["_ellenorzes"]["atveteli_valasz"] = ""
     apply_validation(CFG, d, "")

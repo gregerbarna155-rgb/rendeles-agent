@@ -196,10 +196,10 @@ rules:
   callback_label: 'VISSZAHÍVNI'
   # Ha megadod (pl. 'Visszahívni'), a státusz is ez lesz (a lap legördülő listájában is szerepelnie kell).
   callback_status: ''
-  # Darab-ellentmondás: az ügyfél elfogadta a nagyobb csomagot (pl. 2 db), de a robot a kisebbel zárt (vagy a
-  # bővítésre nem volt érthető válasz). 'egyeztetni' = ember dönt (Egyeztetni); 'kisebb' = a kisebb csomag megy
-  # Kérte státusszal, a Megjegyzésbe 'DARAB: ...' kerül. (Ha a bővítést ELUTASÍTOTTA, mindig az alapcsomag megy.)
-  darab_ellentmondas: 'egyeztetni'
+  # Nem kérte (Barna szabálya, 2026-12-16): ha a felvétel megszakad, ha az ügyfél nem erősíti meg az átvételt,
+  # vagy ha a cím el sem hangzik, a hívás Elutasítja státuszt kap, a Megjegyzés elején 'NEM KÉRTE: <ok>'.
+  # Ahol a robot visszahívást ígért, az marad Egyeztetni + VISSZAHÍVNI. false = a régi működés (Egyeztetni).
+  nem_kerte_szabaly: true
 
 runtime:
   state_db: data/state.sqlite
