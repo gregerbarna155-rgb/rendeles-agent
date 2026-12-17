@@ -567,6 +567,12 @@ def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> boo
             biz = str(data.get("bizonytalan", "") or "").strip()
             data["bizonytalan"] = _dedupe_notes([biz] + notes)
     _mark_callback(data, cfg)
+    try:
+        from .termeknev import egysegesit
+        if data.get("termek"):
+            data["termek"] = egysegesit(data.get("termek"), data.get("ar"), subject, cfg)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Termék egységesítése sikertelen: %s", e)
     if not data.get("van_rendeles", True):
         return False
     # Sárga sor csak akkor, ha a RENDELÉS maga kétes (Bizonytalan). Az Egyeztetni státusznak saját színe van
