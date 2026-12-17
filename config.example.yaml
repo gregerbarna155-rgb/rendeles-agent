@@ -196,9 +196,9 @@ rules:
   callback_label: 'VISSZAHÍVNI'
   # Ha megadod (pl. 'Visszahívni'), a státusz is ez lesz (a lap legördülő listájában is szerepelnie kell).
   callback_status: ''
-  # Nem kérte (Barna szabálya, 2026-12-16): ha a felvétel megszakad, ha az ügyfél nem erősíti meg az átvételt,
-  # vagy ha a cím el sem hangzik, a hívás Elutasítja státuszt kap, a Megjegyzés elején 'NEM KÉRTE: <ok>'.
-  # Ahol a robot visszahívást ígért, az marad Egyeztetni + VISSZAHÍVNI. false = a régi működés (Egyeztetni).
+  # Megszakadt felvétel / meg nem erősített átvétel / el sem hangzott cím (2026-12-17 óta): a hívás Egyeztetni
+  # státuszt kap, a Megjegyzés elején 'EGYEZTETNI: <ok>' (2026-12-16 és 17 között Elutasítja volt).
+  # Ahol a robot visszahívást ígért, az marad Egyeztetni + VISSZAHÍVNI. false = nincs okjelölés.
   nem_kerte_szabaly: true
 
 runtime:
