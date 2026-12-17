@@ -63,6 +63,10 @@ transcription:
   # A beszédszűrő (VAD) érzékenysége: alacsonyabb = kevesebb kivágott (halk) ügyfél-beszéd. 0,5 volt (12-15-ig).
   vad_threshold: 0.25
   condition_on_previous_text: false       # a VCC levélben gépelt név és település (irányítószámból) segíti a felismerést
+  # Elnyelt rövid válaszok újrahallgatása (12-17-től): ha a robot kérdése (rendelési igen, átvétel, név, cím)
+  # után az átiratban rögtön a robot következő mondata jön, azt a pár másodpercet felerősítve, szűrő nélkül újra
+  # átírja; a felvétel le nem írt végét is. A visszanyert sorok '(újrahallgatva)' jelölést kapnak. false = kikapcsolva.
+  relisten: true
 
 extraction:
   # Második, független MI-ellenőrzés csak az átiratból: tényleg kérte-e az ügyfél. 'Kérte' csak ha ez is igent mond.

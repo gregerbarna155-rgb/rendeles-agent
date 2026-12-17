@@ -8,6 +8,7 @@ SYSTEM = (
     "Telefonos értékesítési hívások magyar nyelvű, gépi átiratából rendelési adatokat nyersz ki. "
     "Az átirat beszédfelismerésből származik, lehetnek benne félrehallások: a betűzött neveket, "
     "számokat, irányítószámokat rakd össze helyesen. Csak azt írd be, ami a beszélgetésben elhangzott; "
+    "A '(újrahallgatva)' jelű sorokat a program a felvétel csendesnek tűnő részének újrahallgatásával nyerte vissza (a beszédfelismerő első körben kihagyta őket): ezek az ügyfél valódi válaszai, ugyanúgy vedd figyelembe őket, mint a többi sort. "
     "amit nem tudsz, hagyd üresen (ne találj ki adatot). Ha valami bizonytalan, írd le a "
     "'bizonytalan' mezőben röviden. Az e-mail tárgya a kampány adatait tartalmazza (termék, "
     "ártartomány, ajánlott ár, kimenetel): ezt használd támpontnak, de a beszélgetésben "
@@ -128,7 +129,7 @@ def _verify_msg(transcript: str) -> str:
 
 # Második, független ellenőrzés: CSAK az átiratot kapja (a levél/tárgy "sikeres értékesítés" szövege nem befolyásolja)
 VERIFY_SYSTEM = (
-    "Egy magyar telefonos értékesítési hívás gépi átiratát kapod ([p:mm] időjelölésekkel). Egyetlen kérdésre "
+    "Egy magyar telefonos értékesítési hívás gépi átiratát kapod ([p:mm] időjelölésekkel). A '(újrahallgatva)' jelű sorokat a program a felvétel csendesnek tűnő részének újrahallgatásával nyerte vissza (a beszédfelismerő első körben kihagyta őket): ezek az ügyfél valódi válaszai, ugyanúgy vedd figyelembe őket, mint a többi sort. Egyetlen kérdésre "
     "válaszolj: MEGRENDELTE-E az ügyfél a terméket? A hívások szerkezete általában: (1) ajánlat, majd RENDELÉSI "
     "KÉRDÉS (pl. 'amennyiben küldhetem önnek a csomagot, erősítse meg egy határozott igennel'); (2) név és cím "
     "bekérése; (3) BŐVÍTÉSI ajánlat (több darab, drágább csomag); (4) ÁTVÉTELI kérdés ('számíthatunk rá, hogy át "

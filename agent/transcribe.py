@@ -3,6 +3,8 @@ import logging
 import os
 import re
 
+from .relisten import accept_segment, find_windows, fmt_line, merge_lines
+
 log = logging.getLogger(__name__)
 
 
@@ -13,6 +15,7 @@ class Transcriber:
         self._model = None
         self._device = None
         self.last_duration = None
+        self.last_relisten = 0  # az utolsó hívásban újrahallgatással visszanyert sorok száma
         self.on_progress = None  # fn(arány 0..1, hang hossza mp) - a kezelőfelület folyamatjelzőjéhez
 
     @staticmethod
@@ -157,12 +160,53 @@ class Transcriber:
             beam_size=5, initial_prompt=prompt or None,
             condition_on_previous_text=self.cfg.get("condition_on_previous_text", False))
         ts = self.cfg.get("timestamps", True)
-        lines = []
+        segs = []
         for s in segments:  # a szegmensek menet közben készülnek el -> haladás jelzése
-            lines.append(f"[{int(s.start // 60)}:{int(s.start % 60):02d}] {s.text.strip()}" if ts else s.text.strip())
+            segs.append((s.start, s.end, s.text.strip()))
             if self.on_progress and info.duration:
                 try:
                     self.on_progress(s.end / info.duration, info.duration)
                 except Exception:  # noqa: BLE001
                     pass
+        extra = []
+        if self.cfg.get("relisten", True):
+            try:
+                extra = self._relisten(path, segs, info.duration, lang)
+            except Exception as e:  # noqa: BLE001 - az újrahallgatás hibája ne akassza meg a feldolgozást
+                log.warning("Újrahallgatás hiba: %s", e)
+        self.last_relisten = len(extra)
+        lines = [fmt_line(st, t, rec, ts) for st, _e, t, rec in merge_lines(segs, extra)]
         return "\n".join(lines), info
+
+    MAX_RELISTEN_WINDOWS = 10
+
+    def _relisten(self, path, segs, duration, lang):
+        """Az elnyelt rövid válaszok (igen, név, cím) újrahallgatása: lásd relisten.py."""
+        wins = find_windows(segs, duration)[:self.MAX_RELISTEN_WINDOWS]
+        if not wins:
+            return []
+        import numpy as np
+        from faster_whisper import decode_audio
+        sr = 16000
+        audio = decode_audio(str(path), sampling_rate=sr)
+        model = self._local_model()
+        found = []
+        for a, b, why in wins:
+            clip = audio[int(a * sr):int(b * sr)]
+            if len(clip) < sr // 2:
+                continue
+            # Hangerő-kiegyenlítés: a halk ügyfélhangot felerősítjük (legfeljebb 8x), a torzítást levágjuk.
+            peak = float(np.max(np.abs(clip))) or 1.0
+            clip = np.clip(clip * min(8.0, 0.9 / peak), -1.0, 1.0).astype(np.float32)
+            res, _ = model.transcribe(clip, language=lang, vad_filter=False, beam_size=5,
+                                      condition_on_previous_text=False, initial_prompt=None)
+            neigh = [t for s, e, t in segs if e >= a - 3 and s <= b + 3]
+            for r in res:
+                st = a + r.start
+                txt = r.text.strip()
+                if accept_segment(txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
+                                  neigh + [t for _s, _e, t in found]):
+                    found.append((st, a + r.end, txt))
+            log.info("Újrahallgatás (%s) %.1f-%.1f mp: %s", why, a, b,
+                     "; ".join(t for s, _e, t in found if a <= s <= b) or "nincs új szöveg")
+        return found
