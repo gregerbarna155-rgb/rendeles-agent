@@ -334,6 +334,8 @@ def _nem_kerte(data: dict, cfg: dict = None):
         return
     log.info("Egyeztetni (%s): %s -> Egyeztetni", "; ".join(okok), data.get("statusz"))
     data["statusz"] = "Egyeztetni"
+    # a hallott név, cím, termék és ár maradjon a sorban (ne "Nem rendelte meg!" kerüljön a név helyére)
+    data["van_rendeles"] = True
     megj = str(data.get("megjegyzes", "") or "").strip()
     data["megjegyzes"] = "; ".join(x for x in ["EGYEZTETNI: " + "; ".join(okok), megj] if x)
 

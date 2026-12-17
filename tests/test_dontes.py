@@ -57,6 +57,7 @@ def test_megszakadt_felvetel_egyeztetni_okkal():
                             cim_elhangzott="nem")
     apply_validation(CFG, d, "")
     assert d["statusz"] == "Egyeztetni"
+    assert d["van_rendeles"] is True
     assert d["megjegyzes"].startswith("EGYEZTETNI: a felvétel megszakad")
 
 
@@ -76,6 +77,15 @@ def test_visszahivas_marad_egyeztetni():
     apply_validation(CFG, d, "")
     assert d["statusz"] == "Egyeztetni"
     assert d["megjegyzes"].startswith("VISSZAHÍVNI")
+
+
+def test_megszakadt_felvetel_adatai_megmaradnak_ha_a_kinyeres_nem_rendelesnek_vette():
+    d = _data(statusz="Egyeztetni", van_rendeles=False)
+    d["_ellenorzes"].update(atveteli_valasz="", atvetel="nem hangzott el kérdés", felvetel_megszakad=True)
+    apply_validation(CFG, d, "")
+    assert d["statusz"] == "Egyeztetni"
+    assert d["van_rendeles"] is True
+    assert d["vevo_nev"] == "Minta Erzsébet" and d["cim"] == "Próba utca 5."
 
 
 def test_nem_kerte_szabaly_kikapcsolhato():
