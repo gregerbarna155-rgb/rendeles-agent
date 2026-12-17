@@ -130,27 +130,6 @@ def find_windows(segments, duration: float):
     return merged
 
 
-WORD_TOLERANCE_S = 0.35
-
-
-def words_in_gap(words, offset: float, g0: float, g1: float, before_text: str = "", after_text: str = ""):
-    """Az újrahallgatott szegmens szavai közül csak a résbe eső szavakat tartja meg (a kivágásban a robot
-    kérdésének vége és a következő mondatának eleje is benne van). words: [(start, end, szó, valószínűség)]
-    a kivágáshoz képest; before_text/after_text: a rés előtti és utáni robotmondat (a határon pontatlan
-    időzítéssel átcsúszó szavaikat levágja). Visszaad: (kezdet, vég, szöveg, átlagos valószínűség) vagy None."""
-    kept = [(offset + s, offset + e, w, p) for s, e, w, p in words
-            if offset + s >= g0 - WORD_TOLERANCE_S and offset + e <= g1 + WORD_TOLERANCE_S]
-    before, after = set(_words(before_text)), set(_words(after_text))
-    while kept and kept[0][0] < g0 + WORD_TOLERANCE_S and set(_words(kept[0][2])) <= before:
-        kept.pop(0)
-    while kept and kept[-1][1] > g1 - WORD_TOLERANCE_S and set(_words(kept[-1][2])) <= after:
-        kept.pop()
-    if not kept:
-        return None
-    text = "".join(w for _s, _e, w, _p in kept).strip()
-    return kept[0][0], kept[-1][1], text, sum(p for *_x, p in kept) / len(kept)
-
-
 def _words(t: str):
     return [w for w in _norm(t).split() if w]
 
@@ -187,6 +166,41 @@ def accept_segment(text: str, no_speech_prob: float, avg_logprob: float, neighbo
         return word_prob >= MIN_WORD_PROB_DATA and (len(ws) >= 2 or bool(re.search(r"\d", text)))
     # döntés / felvétel vége: legyen benne valódi válaszszó, és elég magabiztos legyen a felismerés
     return word_prob >= MIN_WORD_PROB_DECISION and any(w in ANSWER_WORDS for w in ws)
+
+
+def _overlap(a: str, b: str) -> float:
+    wa, wb = _words(a), set(_words(b))
+    return sum(w in wb for w in wa) / len(wa) if wa else 0.0
+
+
+def recover_from_second_pass(segs, segs2, windows, max_shift: float = 6.0):
+    """segs: az első (tippes) átirat, segs2: a második (tipp nélküli) átirat, [(start, end, text)].
+    windows: find_windows eredménye. Minden hiányzó válaszhelynél megkeresi a második átiratban ugyanazt a
+    robotkérdést, és az utána következő, nem robottól származó sorokat (a robot következő mondatáig) visszaadja,
+    ha valódi válasznak tűnnek."""
+    found = []
+    for a, _b, kind, g0, g1 in windows:
+        if kind == "vég":
+            continue
+        q = next((x for x in reversed(segs) if abs(x[1] - g0) < 0.01), None)
+        nxt = next((x for x in segs if abs(x[0] - g1) < 0.01), None)
+        if not q or not nxt:
+            continue
+        # ugyanaz a kérdés a második átiratban (időben közel, szövegben hasonló)
+        cands = [(i, _overlap(q[2], x[2])) for i, x in enumerate(segs2) if abs(x[0] - q[0]) <= max_shift]
+        cands = [c for c in cands if c[1] >= 0.5]
+        if not cands:
+            continue
+        i = max(cands, key=lambda c: c[1])[0]
+        for x in segs2[i + 1:i + 4]:
+            if starts_like_robot(x[2]) or is_question(x[2]) or _overlap(x[2], nxt[2]) >= 0.5:
+                break
+            if x[0] > g1 + max_shift:
+                break
+            if accept_segment(x[2], None, None, [q[2], nxt[2]], kind=kind) and \
+                    not any(abs(x[0] - f[0]) < 0.5 for f in found):
+                found.append(x)
+    return found
 
 
 def merge_lines(segments, extra):
