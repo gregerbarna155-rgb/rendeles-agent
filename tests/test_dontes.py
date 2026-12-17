@@ -113,3 +113,23 @@ def test_iranyitoszam_potlasa_a_statuszdontes_elott(monkeypatch):
     apply_validation({"validation": {"enabled": True}}, d, "")
     assert d["iranyitoszam"] == "9999"
     assert d["statusz"] == "Kérte"
+
+
+def test_nev_nelkul_egyeztetni():
+    d = _data(vevo_nev="")
+    apply_validation(CFG, d, "Értékesítési ár: 5990 Ft")
+    assert d["statusz"] == "Egyeztetni"
+    assert d["megjegyzes"].startswith("EGYEZTETNI: a vevő neve nem hangzott el")
+    assert d["cim"] == "Próba utca 5." and d["van_rendeles"]
+
+
+def test_nevvel_marad_kerte():
+    d = _data()
+    apply_validation(CFG, d, "Értékesítési ár: 5990 Ft")
+    assert d["statusz"] == "Kérte"
+
+
+def test_nev_szabaly_kikapcsolhato():
+    d = _data(vevo_nev="")
+    apply_validation({"validation": {"enabled": False}, "rules": {"nev_hiany_egyeztetni": False}}, d, "Értékesítési ár: 5990 Ft")
+    assert d["statusz"] == "Kérte"

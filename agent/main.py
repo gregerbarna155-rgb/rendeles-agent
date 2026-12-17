@@ -452,6 +452,25 @@ def _status_guard_core(data: dict, cfg: dict = None):
 _CALLBACK = re.compile(r"vissza\s*h[ií]v|visszah[ií]v", re.I)
 
 
+def _nev_hianyzik(data: dict, cfg: dict = None):
+    """A felhasználó szabálya (2026-12-17): név nélkül nem lehet 'Kérte' egy sor. Ha a felvételen a név nem
+    hangzott el (vagy nem érthető), és a levélben sincs használható név, a sor Egyeztetni státuszt kap, a
+    Megjegyzés elején 'EGYEZTETNI: a vevő neve nem hangzott el'. A cím, termék és ár megmarad.
+    config: rules.nev_hiany_egyeztetni: false kikapcsolja."""
+    rules = (cfg or {}).get("rules") or {}
+    if not rules.get("nev_hiany_egyeztetni", True) or not data.get("van_rendeles", True):
+        return
+    if str(data.get("statusz", "") or "").strip().lower() != "kérte":
+        return
+    nev = str(data.get("vevo_nev", "") or "").strip()
+    if len(re.findall(r"[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]", nev)) >= 3 and not re.match(r"(?i)^(ismeretlen|nincs|n/a|-)", nev):
+        return
+    log.info("Egyeztetni (a vevő neve hiányzik): Kérte -> Egyeztetni")
+    data["statusz"] = "Egyeztetni"
+    megj = str(data.get("megjegyzes", "") or "").strip()
+    data["megjegyzes"] = "; ".join(x for x in ["EGYEZTETNI: a vevő neve nem hangzott el", megj] if x)
+
+
 def _mark_callback(data: dict, cfg: dict = None):
     """Ha a robot visszahívást ígért (pl. 'kolléganő visszahívja'), a sor jól látható jelölést kap: a
     Megjegyzés elejére 'VISSZAHÍVNI' kerül (config: rules.callback_label), és ha a rules.callback_status
@@ -566,6 +585,7 @@ def apply_validation(cfg, data: dict, email_text: str, subject: str = "") -> boo
         if notes:
             biz = str(data.get("bizonytalan", "") or "").strip()
             data["bizonytalan"] = _dedupe_notes([biz] + notes)
+    _nev_hianyzik(data, cfg)
     _mark_callback(data, cfg)
     try:
         from .termeknev import egysegesit
