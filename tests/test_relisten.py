@@ -11,7 +11,7 @@ def test_elnyelt_igen_utan_ujrahallgat():
     w = find_windows(segs, segs[-1][1] + 5)
     assert len(w) == 1
     a, b, why, g0, g1 = w[0]
-    assert a < 105.0 and b > 106.0 and why == "válasz" and (g0, g1) == (105.0, 106.0)
+    assert a < 105.0 and b > 106.0 and why == "döntés" and (g0, g1) == (105.0, 106.0)
 
 
 def test_meglevo_valasznal_nem_hallgat_ujra():
@@ -44,7 +44,9 @@ def test_rovid_valasz_elfogadva():
     assert accept_segment("Igen.", 0.1, -0.4, neigh)
     assert accept_segment("Igen, kérem.", 0.1, -0.4, neigh)
     assert accept_segment("Rendben.", 0.1, -0.4, ["Egy utolsó bizalmat adjon nekem, kérem. Rendben?"])
-    assert accept_segment("Kovács Jánosné.", 0.2, -0.6, ["Szükségem lenne a teljes nevére.", "Köszönöm."])
+    assert accept_segment("Kovács Jánosné.", 0.2, -0.6, ["Szükségem lenne a teljes nevére.", "Köszönöm."],
+                          kind="név", word_prob=0.85)
+    assert accept_segment("Hát igen.", 0.2, -0.6, neigh, word_prob=0.7)
 
 
 def test_robot_ismetles_es_hallucinacio_elutasitva():
@@ -56,6 +58,11 @@ def test_robot_ismetles_es_hallucinacio_elutasitva():
     assert not accept_segment("Igen.", 0.1, -1.6, neigh)      # nagyon bizonytalan
     assert not accept_segment("Привет", 0.1, -0.3, neigh)     # nem latin betűs zaj
     assert not accept_segment("", 0.1, -0.3, neigh)
+    # valódi felvételeken (12-17-i teszt) a felerősített zajból keletkezett szövegek
+    for zaj in ("NAMASTE", "Köszönöm, Matt.", "Köszönöm szépen!", "Ben, ben.", "Nél.", "Egan", "Rendben?"):
+        assert not accept_segment(zaj, 0.2, -0.5, neigh, word_prob=0.8), zaj
+    assert not accept_segment("Egan", 0.2, -0.5, ["Szükségem lenne a teljes nevére."], kind="név", word_prob=0.9)
+    assert not accept_segment("Igen.", 0.2, -0.5, neigh, word_prob=0.3)  # bizonytalan szó
 
 
 def test_beillesztes_idorendben_jelolessel():

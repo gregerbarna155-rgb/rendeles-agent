@@ -179,7 +179,6 @@ class Transcriber:
         return "\n".join(lines), info
 
     MAX_RELISTEN_WINDOWS = 10
-    MIN_WORD_PROB = 0.3
 
     def _relisten(self, path, segs, duration, lang):
         """Az elnyelt rövid válaszok (igen, név, cím) újrahallgatása: lásd relisten.py."""
@@ -212,9 +211,8 @@ class Transcriber:
                 if not got:
                     continue
                 st, en, txt, prob = got
-                if prob >= self.MIN_WORD_PROB and accept_segment(
-                        txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
-                        neigh + [t for _s, _e, t in found]):
+                if accept_segment(txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
+                                  neigh + [t for _s, _e, t in found], kind=why, word_prob=prob):
                     found.append((st, en, txt))
             log.info("Újrahallgatás (%s) %.1f-%.1f mp | hallott: %s | új: %s", why, a, b, " / ".join(heard)[:200],
                      "; ".join(t for s, _e, t in found if a <= s <= b) or "-")

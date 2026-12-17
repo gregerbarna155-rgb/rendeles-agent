@@ -41,10 +41,15 @@ ROBOT_STARTS = [
 HALLUCINATIONS = [
     "feliratot készítette", "feliratozta", "köszönöm a figyelmet", "köszönöm, hogy megnézted",
     "iratkozz fel", "amara.org", "nézzétek meg", "sziasztok", "viszonthallásra", "viszont hallásra",
+    "namaste",
 ]
 
-ANSWER_WORDS = {"igen", "nem", "rendben", "jó", "jól", "legyen", "persze", "oké", "ok", "küldje", "kérem",
-                "természetesen", "rendbe", "jöhet", "mehet", "kipróbálom", "megpróbálom", "át", "tudom"}
+ANSWER_WORDS = {"igen", "nem", "rendben", "jó", "legyen", "persze", "oké", "küldje", "kérem", "kérek", "kérjük",
+                "természetesen", "jöhet", "mehet", "kipróbálom", "megpróbálom", "átveszem", "átvesszük",
+                "tudom", "tudjuk", "elég", "egyet", "kettőt", "kettő", "egy"}
+
+MIN_WORD_PROB_DECISION = 0.5
+MIN_WORD_PROB_DATA = 0.7
 
 MIN_GAP_S = 0.0         # a kérdés vége és a következő robotmondat között ennyi hely már elég a gyanúhoz
 PAD_BEFORE_S = 0.4      # ennyivel a kérdés vége előtt kezdjük az újrahallgatást
@@ -60,6 +65,19 @@ MIN_AVG_LOGPROB = -1.0
 def _norm(t: str) -> str:
     t = unicodedata.normalize("NFC", (t or "").lower())
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", t)).strip()
+
+
+_NAME_Q = re.compile(r"teljes nev[eé]re", re.I)
+_ADDR_Q = re.compile(r"ir[aá]ny[ií]t[oó]sz[aá]m|utca\s*h[aá]zsz[aá]m|emelet\s*ajt[oó]|meg tudn[aá] ism[eé]telni", re.I)
+
+
+def question_kind(text: str) -> str:
+    """'név', 'cím' vagy 'döntés' (rendelési igen, bővítés, átvétel)."""
+    if _NAME_Q.search(text or ""):
+        return "név"
+    if _ADDR_Q.search(text or ""):
+        return "cím"
+    return "döntés"
 
 
 def is_question(text: str) -> bool:
@@ -94,7 +112,7 @@ def find_windows(segments, duration: float):
             b = min(duration or a + MIN_WINDOW_S, a + MIN_WINDOW_S)
         b = min(b, a + MAX_WINDOW_S)
         if b > a:
-            wins.append((a, b, "válasz", e, nxt[0]))
+            wins.append((a, b, question_kind(t), e, nxt[0]))
     if segments and duration:
         last_end = max(e for _, e, _ in segments)
         if duration - last_end >= TAIL_MIN_S:
@@ -106,7 +124,7 @@ def find_windows(segments, duration: float):
     for w in wins:
         if merged and w[0] <= merged[-1][1]:
             p = merged[-1]
-            merged[-1] = (p[0], max(p[1], w[1]), p[2] if p[2] == w[2] else "válasz", min(p[3], w[3]), max(p[4], w[4]))
+            merged[-1] = (p[0], max(p[1], w[1]), p[2] if p[2] == w[2] else "döntés", min(p[3], w[3]), max(p[4], w[4]))
         else:
             merged.append(w)
     return merged
@@ -137,8 +155,12 @@ def _words(t: str):
     return [w for w in _norm(t).split() if w]
 
 
-def accept_segment(text: str, no_speech_prob: float, avg_logprob: float, neighbour_texts) -> bool:
-    """Valódi, új ügyfélszöveg-e az újrahallgatott szegmens (nem csend, nem hallucináció, nem a robot ismételve)."""
+def accept_segment(text: str, no_speech_prob: float, avg_logprob: float, neighbour_texts,
+                   kind: str = "döntés", word_prob: float = 1.0) -> bool:
+    """Valódi, új ügyfélszöveg-e az újrahallgatott rész (nem csend, nem hallucináció, nem a robot ismételve).
+    A felerősített zajból a Whisper gyakran kitalál valamit ("NAMASTE", "Köszönöm szépen!", "Ben, ben."),
+    ezért szigorú: döntésnél (és a felvétel végén) csak tipikus válaszszóval, névnél/címnél csak magabiztos
+    felismeréssel fogadja el."""
     n = _norm(text)
     if not n or len(n) < 2:
         return False
@@ -150,21 +172,21 @@ def accept_segment(text: str, no_speech_prob: float, avg_logprob: float, neighbo
         return False
     if re.search(r"[^\u0000-\u024f\s]", text or ""):
         return False  # nem latin betűs (cirill, kínai...) - zajból keletkezett
+    if (text or "").strip().endswith("?"):
+        return False  # kérdés: jellemzően a robot saját mondata ("Rendben?")
     ws = _words(text)
     known = set()
     for t in neighbour_texts:
         known.update(_words(t))
     overlap = sum(w in known for w in ws) / len(ws) if ws else 1.0
-    if len(ws) <= 2:
-        # Rövid válasz: a robot is mondhatja ugyanazt a szót ("Rendben?" - "Rendben."), ezért a tipikus
-        # válaszszavakat elfogadjuk, a robot mondatának más töredékét nem.
-        if overlap == 1.0 and not any(w in ANSWER_WORDS for w in ws):
-            return False
-    elif overlap >= 0.6:
+    if len(ws) > 2 and overlap >= 0.6:
         return False  # a robot már leírt mondatának (része) újra
     if is_robot_line(text) and len(ws) > 3:
         return False  # a robot egy másik mondata
-    return True
+    if kind in ("név", "cím"):
+        return word_prob >= MIN_WORD_PROB_DATA and (len(ws) >= 2 or bool(re.search(r"\d", text)))
+    # döntés / felvétel vége: legyen benne valódi válaszszó, és elég magabiztos legyen a felismerés
+    return word_prob >= MIN_WORD_PROB_DECISION and any(w in ANSWER_WORDS for w in ws)
 
 
 def merge_lines(segments, extra):

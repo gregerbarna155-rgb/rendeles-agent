@@ -1129,6 +1129,9 @@ def main():
     ap.add_argument("--nevteszt", action="store_true", help="név/cím javító MI kipróbálása kitalált eseteken")
     ap.add_argument("--claude-belepes", action="store_true", help="Claude bejelentkezés ellenőrzése / indítása")
     ap.add_argument("--atiras", metavar="HANGFAJL", help="egy hangfájl átírása a mostani beállításokkal (kiírja)")
+    ap.add_argument("--atiras-id", metavar="LEVELAZONOSITO",
+                    help="egy már feldolgozott hívás újra-átírása az élessel azonos módon (tárgy és név a "
+                         "levélből, a data\\state.sqlite alapján); csak kiírja, semmit nem módosít")
     args = ap.parse_args()
 
     os.chdir(ROOT)  # relatív útvonalak a program mappájához képest
@@ -1145,11 +1148,29 @@ def main():
         if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
             input("\nNyomj Entert a bezáráshoz...")
         sys.exit(rc)
-    if args.atiras:
+    if args.atiras or args.atiras_id:
         from .transcribe import Transcriber
-        # a részletek (pl. az újrahallgatás) a hibakimenetre mennek, az átirat a szabványos kimenetre
+        # a részletek (pl. az újrahallgatás) a hibakimenetre mennek, az átirat a szabványos kimenetre (UTF-8)
+        for st in (sys.stdout, sys.stderr):
+            try:
+                st.reconfigure(encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
-        print(Transcriber(cfg["transcription"]).transcribe(args.atiras))
+        path, hint, email_text = args.atiras, "", ""
+        if args.atiras_id:
+            import sqlite3
+            db = Path((cfg.get("runtime") or {}).get("state_db", "data/state.sqlite"))
+            db = db if db.is_absolute() else ROOT / db
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            row = con.execute("select audio_file, subject, email_name from calls where message_id=?",
+                              (args.atiras_id,)).fetchone()
+            if not row:
+                sys.exit(f"Nincs ilyen hívás az adatbázisban: {args.atiras_id}")
+            audio_file, hint, name = row
+            path = path or str(audio_file if Path(audio_file).is_absolute() else ROOT / audio_file)
+            email_text = f"Név: {name}" if name else ""
+        print(Transcriber(cfg["transcription"]).transcribe(path, hint=hint or "", email_text=email_text))
         return
     if args.nevteszt:
         from .extract import make_extractor
