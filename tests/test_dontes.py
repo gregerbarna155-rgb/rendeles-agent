@@ -51,23 +51,24 @@ def test_egyertelmu_bovites_robot_kisebbel_zart_kerte_ket_darab():
     assert "DARAB:" in d["megjegyzes"]
 
 
-def test_megszakadt_felvetel_elutasitja_okkal():
+def test_megszakadt_felvetel_egyeztetni_okkal():
     d = _data(statusz="Egyeztetni", egyeztetes_oka="cím hiányos", cim="", iranyitoszam="", telepules="")
     d["_ellenorzes"].update(atveteli_valasz="", atvetel="nem hangzott el kérdés", felvetel_megszakad=True,
                             cim_elhangzott="nem")
     apply_validation(CFG, d, "")
-    assert d["statusz"] == "Elutasítja"
-    assert d["van_rendeles"] is False
-    assert d["megjegyzes"].startswith("NEM KÉRTE: a felvétel megszakad")
+    assert d["statusz"] == "Egyeztetni"
+    assert d["van_rendeles"] is True
+    assert d["megjegyzes"].startswith("EGYEZTETNI: a felvétel megszakad")
 
 
-def test_feltételes_atvetel_elutasitja():
+def test_feltételes_atvetel_egyeztetni():
     d = _data()
     d["_ellenorzes"].update(atveteli_valasz="Ha itthon leszek.", atvetel="feltételes")
     d["_atirat"] = ATIRAT.replace("Igen, át tudom venni.", "Ha itthon leszek.")
     apply_validation(CFG, d, "")
-    assert d["statusz"] == "Elutasítja"
-    assert "az átvételt nem erősítette meg (feltételes" in d["megjegyzes"]
+    assert d["statusz"] == "Egyeztetni"
+    assert d["van_rendeles"] is True
+    assert d["megjegyzes"].startswith("EGYEZTETNI: az átvételt nem erősítette meg (feltételes")
 
 
 def test_visszahivas_marad_egyeztetni():
@@ -78,11 +79,21 @@ def test_visszahivas_marad_egyeztetni():
     assert d["megjegyzes"].startswith("VISSZAHÍVNI")
 
 
+def test_megszakadt_felvetel_adatai_megmaradnak_ha_a_kinyeres_nem_rendelesnek_vette():
+    d = _data(statusz="Egyeztetni", van_rendeles=False)
+    d["_ellenorzes"].update(atveteli_valasz="", atvetel="nem hangzott el kérdés", felvetel_megszakad=True)
+    apply_validation(CFG, d, "")
+    assert d["statusz"] == "Egyeztetni"
+    assert d["van_rendeles"] is True
+    assert d["vevo_nev"] == "Minta Erzsébet" and d["cim"] == "Próba utca 5."
+
+
 def test_nem_kerte_szabaly_kikapcsolhato():
     d = _data()
     d["_ellenorzes"].update(atveteli_valasz="", atvetel="nincs válasz")
     apply_validation(dict(CFG, rules={"nem_kerte_szabaly": False}), d, "")
     assert d["statusz"] == "Egyeztetni"
+    assert "EGYEZTETNI:" not in d["megjegyzes"]
 
 
 def test_regi_ellenorzes_uj_mezok_nelkul_egyeztetni():

@@ -309,10 +309,11 @@ def _robot_callback(data: dict) -> bool:
 
 
 def _nem_kerte(data: dict, cfg: dict = None):
-    """A felhasználó szabálya (2026-12-16): ha a felvétel megszakad, ha az ügyfél nem erősíti meg az átvételt,
-    vagy ha a cím el sem hangzik, a hívás NEM rendelés (Elutasítja), az ok a Megjegyzés elején.
-    Csak a második ellenőrzés kifejezett jelzése alapján, és nem azoknál, ahol a robot visszahívást ígért
-    (azok VISSZAHÍVNI jelölést kapnak). config: rules.nem_kerte_szabaly: false kikapcsolja."""
+    """A felhasználó szabálya (2026-12-16, módosítva 2026-12-17): ha a felvétel megszakad, ha az ügyfél nem
+    erősíti meg az átvételt, vagy ha a cím el sem hangzik, a hívás Egyeztetni státuszt kap (2026-12-17 előtt
+    Elutasítja volt), az ok a Megjegyzés elején ('EGYEZTETNI: <ok>'). Csak a második ellenőrzés kifejezett
+    jelzése alapján, és nem azoknál, ahol a robot visszahívást ígért (azok VISSZAHÍVNI jelölést kapnak).
+    config: rules.nem_kerte_szabaly: false kikapcsolja (akkor nincs okjelölés)."""
     rules = (cfg or {}).get("rules") or {}
     if not rules.get("nem_kerte_szabaly", True) or "valasz_jelentese" not in data:
         return
@@ -331,12 +332,12 @@ def _nem_kerte(data: dict, cfg: dict = None):
         okok.append("a cím nem hangzott el")
     if not okok:
         return
-    log.info("Nem kérte (%s): %s -> Elutasítja", "; ".join(okok), data.get("statusz"))
-    data["statusz"] = "Elutasítja"
-    data["van_rendeles"] = False
+    log.info("Egyeztetni (%s): %s -> Egyeztetni", "; ".join(okok), data.get("statusz"))
+    data["statusz"] = "Egyeztetni"
+    # a hallott név, cím, termék és ár maradjon a sorban (ne "Nem rendelte meg!" kerüljön a név helyére)
+    data["van_rendeles"] = True
     megj = str(data.get("megjegyzes", "") or "").strip()
-    data["megjegyzes"] = "; ".join(x for x in ["NEM KÉRTE: " + "; ".join(okok), megj] if x)
-    data["bizonytalan"] = ""
+    data["megjegyzes"] = "; ".join(x for x in ["EGYEZTETNI: " + "; ".join(okok), megj] if x)
 
 
 def _status_guard_core(data: dict, cfg: dict = None):
