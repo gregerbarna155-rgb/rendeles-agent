@@ -1,6 +1,6 @@
 """Az elnyelt rövid válaszok újrahallgatásának szabályai (kitalált átiratokkal, modell nélkül).
 Futtatás: python -m pytest tests"""
-from agent.relisten import MARK, accept_segment, find_windows, fmt_line, merge_lines, words_in_gap
+from agent.relisten import MARK, accept_segment, find_windows, fmt_line, merge_lines, recover_from_second_pass
 
 Q_RENDELES = "ha kiküldhetem önnek is a csomagot, most kérem erősítse meg egy határozott érthető igennel."
 Q_ATVETEL = "Kérem erősítse meg egy határozott érthető igennel."
@@ -72,46 +72,45 @@ def test_beillesztes_idorendben_jelolessel():
     assert lines[0].startswith("[1:40]") and lines[2].startswith("[1:46]")
 
 
-def test_atiras_ujrahallgatassal_hamis_modellel(monkeypatch):
-    """A teljes menet hamis Whisper-modellel: az első kör kihagyja az igent, az újrahallgatás visszahozza."""
+def test_masodik_korbol_visszanyert_valasz():
+    """Valódi eset (12-17): a tippes átiratból kimaradt az igen, a tipp nélküli átírás megtalálta."""
+    segs = [(106.0, 110.5, Q_RENDELES), (111.0, 125.0, "Köszönöm a bizalmát. A rendelés véglegesítéséhez...")]
+    segs2 = [(106.2, 111.0, Q_RENDELES), (114.0, 114.8, "Ez igen."),
+             (115.0, 125.0, "Köszönöm a bizalmát. A rendelés véglegesítéséhez...")]
+    w = find_windows(segs, 130)
+    assert recover_from_second_pass(segs, segs2, w) == [(114.0, 114.8, "Ez igen.")]
+    # zaj vagy robotszöveg a második körben sem kerül be
+    segs3 = [(106.2, 111.0, Q_RENDELES), (112.0, 112.5, "NAMASTE"),
+             (115.0, 125.0, "Köszönöm a bizalmát. A rendelés véglegesítéséhez...")]
+    assert recover_from_second_pass(segs, segs3, w) == []
+
+
+def test_atiras_masodik_korrel_hamis_modellel(monkeypatch):
+    """A teljes menet hamis Whisper-modellel: a tippes első kör kihagyja az igent, a tipp nélküli második kör
+    megtalálja; tipp nélkül (levél nélkül) nincs második kör."""
     import types
-    import numpy as np
-    import faster_whisper
     from agent.transcribe import Transcriber
 
     S = types.SimpleNamespace
+    calls = []
 
     class FakeModel:
         def transcribe(self, audio, **kw):
-            if isinstance(audio, str):  # első, teljes kör
-                segs = [S(start=100.0, end=105.0, text=" " + Q_RENDELES),
-                        S(start=106.0, end=110.0, text=" Köszönöm a bizalmát. A rendelés véglegesítéséhez...")]
-                return iter(segs), S(duration=120.0)
-            assert kw.get("vad_filter") is False
-            assert kw.get("word_timestamps") is True
-            # a valódi Whisper a robot kérdésének végét és az ügyfél igenjét egy szegmensbe vonja össze
-            W = lambda s, e, w: S(start=s, end=e, word=w, probability=0.9)  # noqa: E731
-            return [S(start=0.0, end=1.6, text=" érthető igennel. Igen.", no_speech_prob=0.2, avg_logprob=-0.4,
-                      words=[W(0.0, 0.3, " érthető"), W(0.3, 0.6, " igennel."), W(1.1, 1.5, " Igen.")])], \
-                S(duration=3.0)
+            calls.append(kw.get("initial_prompt") or "")
+            segs = [S(start=100.0, end=105.0, text=" " + Q_RENDELES)]
+            if "Ügyfél:" not in calls[-1]:
+                segs.append(S(start=106.0, end=106.6, text=" Igen."))
+            segs.append(S(start=107.0, end=110.0, text=" Köszönöm a bizalmát. A rendelés véglegesítéséhez..."))
+            return iter(segs), S(duration=120.0)
 
-    monkeypatch.setattr(faster_whisper, "decode_audio", lambda p, sampling_rate=16000: np.full(16000 * 120, 0.01,
-                                                                                                dtype=np.float32))
     tr = Transcriber({"language": "hu"})
     tr._model, tr._device = FakeModel(), "cpu"
-    out = tr.transcribe("hivas.m4a")
+    out = tr.transcribe("hivas.m4a", email_text="Név: Minta Erzsébet")
     lines = out.split("\n")
-    assert len(lines) == 3 and lines[1].endswith(f"Igen. {MARK}")
-    assert tr.last_relisten == 1
+    assert len(calls) == 2 and "Ügyfél:" in calls[0] and "Ügyfél:" not in calls[1]
+    assert len(lines) == 3 and lines[1] == f"[1:46] Igen. {MARK}" and tr.last_relisten == 1
 
+    calls.clear()
     tr2 = Transcriber({"language": "hu", "relisten": False})
     tr2._model, tr2._device = FakeModel(), "cpu"
-    assert MARK not in tr2.transcribe("hivas.m4a")
-
-
-def test_csak_a_resbe_eso_szavak():
-    ws = [(0.0, 0.3, " érthető", 0.9), (0.3, 0.6, " igennel.", 0.9), (1.1, 1.5, " Igen.", 0.8),
-          (1.9, 2.4, " Köszönöm", 0.9)]
-    st, en, txt, p = words_in_gap(ws, 104.6, 105.0, 106.0, Q_RENDELES, "Köszönöm a bizalmát.")
-    assert txt == "Igen." and abs(st - 105.7) < 1e-6 and p == 0.8
-    assert words_in_gap(ws[:2], 104.6, 105.0, 106.0, Q_RENDELES) is None
+    assert MARK not in tr2.transcribe("hivas.m4a", email_text="Név: Minta Erzsébet") and len(calls) == 1

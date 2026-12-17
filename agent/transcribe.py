@@ -3,7 +3,7 @@ import logging
 import os
 import re
 
-from .relisten import accept_segment, find_windows, fmt_line, merge_lines, words_in_gap
+from .relisten import find_windows, fmt_line, merge_lines, recover_from_second_pass
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +149,19 @@ class Transcriber:
         if hot:
             log.info("Kulcsszavak a levélből: %s", hot)
             prompt = f"{prompt} Ügyfél: {hot}."
+        segs, info = self._pass(path, lang, prompt, progress=True)
+        ts = self.cfg.get("timestamps", True)
+        extra = []
+        if self.cfg.get("relisten", True):
+            try:
+                extra = self._relisten(path, segs, info.duration, lang, self._prompt("") if hot else None)
+            except Exception as e:  # noqa: BLE001 - az újrahallgatás hibája ne akassza meg a feldolgozást
+                log.warning("Újrahallgatás hiba: %s", e)
+        self.last_relisten = len(extra)
+        lines = [fmt_line(st, t, rec, ts) for st, _e, t, rec in merge_lines(segs, extra)]
+        return "\n".join(lines), info
+
+    def _pass(self, path, lang, prompt, progress=False):
         # Telefonhang: az ügyfél gyakran halkabb, mint a robot/operátor. Az alapértelmezett VAD (0,5) ilyenkor
         # ügyfél-válaszokat vághat ki, ezért érzékenyebb beállítás; condition_on_previous_text=False, hogy egy
         # félrehallás ne vigye tovább/ne nyelje el a következő mondatokat.
@@ -159,61 +172,25 @@ class Transcriber:
             str(path), language=lang, vad_filter=self.cfg.get("vad_filter", True), vad_parameters=vad,
             beam_size=5, initial_prompt=prompt or None,
             condition_on_previous_text=self.cfg.get("condition_on_previous_text", False))
-        ts = self.cfg.get("timestamps", True)
         segs = []
         for s in segments:  # a szegmensek menet közben készülnek el -> haladás jelzése
             segs.append((s.start, s.end, s.text.strip()))
-            if self.on_progress and info.duration:
+            if progress and self.on_progress and info.duration:
                 try:
                     self.on_progress(s.end / info.duration, info.duration)
                 except Exception:  # noqa: BLE001
                     pass
-        extra = []
-        if self.cfg.get("relisten", True):
-            try:
-                extra = self._relisten(path, segs, info.duration, lang)
-            except Exception as e:  # noqa: BLE001 - az újrahallgatás hibája ne akassza meg a feldolgozást
-                log.warning("Újrahallgatás hiba: %s", e)
-        self.last_relisten = len(extra)
-        lines = [fmt_line(st, t, rec, ts) for st, _e, t, rec in merge_lines(segs, extra)]
-        return "\n".join(lines), info
+        return segs, info
 
-    MAX_RELISTEN_WINDOWS = 10
-
-    def _relisten(self, path, segs, duration, lang):
-        """Az elnyelt rövid válaszok (igen, név, cím) újrahallgatása: lásd relisten.py."""
-        wins = find_windows(segs, duration)[:self.MAX_RELISTEN_WINDOWS]
+    def _relisten(self, path, segs, duration, lang, second_prompt):
+        """Elnyelt rövid válaszok (igen, név, cím): ha a robot kérdése után rögtön a robot következő mondata jön,
+        a hívást még egyszer átírja a levélből vett név/cím tipp nélkül (a 12-17-i teszten a tipp nélküli átírás
+        sok ilyen választ megtalált), és a két átirat összevetésével a hiányzó ügyfélsorokat beteszi."""
+        wins = [w for w in find_windows(segs, duration) if w[2] != "vég"]
         if not wins:
             return []
-        import numpy as np
-        from faster_whisper import decode_audio
-        sr = 16000
-        audio = decode_audio(str(path), sampling_rate=sr)
-        model = self._local_model()
-        found = []
-        for a, b, why, g0, g1 in wins:
-            clip = audio[int(a * sr):int(b * sr)]
-            if len(clip) < sr // 2:
-                continue
-            # Hangerő-kiegyenlítés: a halk ügyfélhangot felerősítjük (legfeljebb 8x), a torzítást levágjuk.
-            peak = float(np.max(np.abs(clip))) or 1.0
-            clip = np.clip(clip * min(8.0, 0.9 / peak), -1.0, 1.0).astype(np.float32)
-            res, _ = model.transcribe(clip, language=lang, vad_filter=False, beam_size=5, word_timestamps=True,
-                                      condition_on_previous_text=False, initial_prompt=None)
-            neigh = [t for s, e, t in segs if e >= a - 3 and s <= b + 3]
-            prev_t = next((t for s, e, t in reversed(segs) if e <= g0 + 0.01), "")
-            next_t = next((t for s, e, t in segs if s >= g1 - 0.01), "")
-            heard = []
-            for r in res:
-                heard.append(r.text.strip())
-                ws = [(w.start, w.end, w.word, getattr(w, "probability", 1.0)) for w in (r.words or [])]
-                got = words_in_gap(ws, a, g0, g1, prev_t, next_t) if ws else None
-                if not got:
-                    continue
-                st, en, txt, prob = got
-                if accept_segment(txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
-                                  neigh + [t for _s, _e, t in found], kind=why, word_prob=prob):
-                    found.append((st, en, txt))
-            log.info("Újrahallgatás (%s) %.1f-%.1f mp | hallott: %s | új: %s", why, a, b, " / ".join(heard)[:200],
-                     "; ".join(t for s, _e, t in found if a <= s <= b) or "-")
+        segs2, _ = self._pass(path, lang, second_prompt)
+        found = recover_from_second_pass(segs, segs2, wins)
+        log.info("Újrahallgatás: %d hiányzó válaszhely, visszanyerve: %s", len(wins),
+                 "; ".join(f"[{int(st // 60)}:{int(st % 60):02d}] {t}" for st, _e, t in found) or "-")
         return found
