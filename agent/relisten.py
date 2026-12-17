@@ -1,0 +1,156 @@
+"""Elnyelt rövid válaszok újrahallgatása.
+
+A beszédfelismerő (Whisper + VAD) a halk, rövid ügyfélválaszokat ("Igen.", egy név) gyakran kihagyja: az
+átiratban a robot kérdése után rögtön a robot következő mondata jön ("Köszönöm a bizalmát..."). Ilyenkor a
+kérdés vége és a következő robotmondat közötti néhány másodpercet újra átírjuk, hangerő-kiegyenlítéssel és
+VAD nélkül, és ha az ügyfél válasza előkerül, '(újrahallgatva)' jelöléssel betesszük az átiratba.
+Ugyanígy újrahallgatjuk a felvétel végét, ha az átirat jóval a hangfájl vége előtt véget ér.
+
+A logika (melyik részt kell újrahallgatni, mi számít valódi válasznak) itt van, modell nélkül tesztelhető.
+"""
+import re
+import unicodedata
+
+MARK = "(újrahallgatva)"
+
+# A robot kérdései, amelyekre az ügyfélnek válaszolnia kell (rendelési igen, bővítés, átvétel, név, cím).
+QUESTION_PATTERNS = [
+    r"igennel",                       # "...erősítse meg egy határozott érthető igennel"
+    r"rendben\s*\?",                  # "Egy utolsó bizalmat adjon nekem, kérem. Rendben?"
+    r"mit sz[oó]l(na)? hozz[aá]",     # "Mit szól hozzá, küldhetem...?" / "legyen a kettő üveg?"
+    r"k[uü]ldhetem",
+    r"legyen [oö]nnek is",
+    r"legyen a (kett|k[eé]t|dupla)",
+    r"[aá]t tudja venni",
+    r"teljes nev[eé]re",
+    r"ir[aá]ny[ií]t[oó]sz[aá]m",
+    r"utca\s*h[aá]zsz[aá]m",
+    r"emelet\s*ajt[oó]",
+    r"meg tudn[aá] ism[eé]telni",
+]
+_Q = re.compile("|".join(QUESTION_PATTERNS), re.I)
+
+# A robot mondatainak tipikus kezdete: ha a kérdés után rögtön ilyen jön, az ügyfél válasza hiányzik.
+ROBOT_STARTS = [
+    "köszönöm", "nagyon köszönöm", "nagyon szépen köszönöm", "szükségem lenne", "teljesen megértem",
+    "amint említettem", "akkor egy", "akkor kettő", "akkor 2", "a rendelés véglegesítéséhez", "a biztonság kedvéért",
+    "nekem még kötelességem", "még egy fontos kérdésem", "így a biztonság kedvéért", "szuper", "a csomagot ma adjuk fel", "minden kérdésére", "egy kollégám",
+]
+
+# Csendben/zajban gyakori Whisper-hallucinációk: ezeket soha nem tekintjük ügyfélválasznak.
+HALLUCINATIONS = [
+    "feliratot készítette", "feliratozta", "köszönöm a figyelmet", "köszönöm, hogy megnézted",
+    "iratkozz fel", "amara.org", "nézzétek meg", "sziasztok", "viszonthallásra", "viszont hallásra",
+]
+
+ANSWER_WORDS = {"igen", "nem", "rendben", "jó", "jól", "legyen", "persze", "oké", "ok", "küldje", "kérem",
+                "természetesen", "rendbe", "jöhet", "mehet", "kipróbálom", "megpróbálom", "át", "tudom"}
+
+MIN_GAP_S = 0.0         # a kérdés vége és a következő robotmondat között ennyi hely már elég a gyanúhoz
+PAD_BEFORE_S = 0.4      # ennyivel a kérdés vége előtt kezdjük az újrahallgatást
+PAD_AFTER_S = 1.2       # ennyivel a következő mondat kezdete után fejezzük be
+MIN_WINDOW_S = 2.5
+MAX_WINDOW_S = 15.0
+TAIL_MIN_S = 20.0       # ha az átirat ennyivel a hangfájl vége előtt véget ér, a végét is újrahallgatjuk
+TAIL_MAX_S = 120.0
+MAX_NO_SPEECH = 0.6
+MIN_AVG_LOGPROB = -1.0
+
+
+def _norm(t: str) -> str:
+    t = unicodedata.normalize("NFC", (t or "").lower())
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", t)).strip()
+
+
+def is_question(text: str) -> bool:
+    return bool(_Q.search(text or ""))
+
+
+def starts_like_robot(text: str) -> bool:
+    n = _norm(text)
+    return any(n.startswith(_norm(r)) for r in ROBOT_STARTS)
+
+
+def is_robot_line(text: str) -> bool:
+    return starts_like_robot(text) or is_question(text)
+
+
+def find_windows(segments, duration: float):
+    """segments: [(start, end, text)] időrendben. Visszaadja az újrahallgatandó [(kezdet, vég, ok)] részeket."""
+    wins = []
+    for i, (s, e, t) in enumerate(segments):
+        if not is_question(t):
+            continue
+        nxt = segments[i + 1] if i + 1 < len(segments) else None
+        if nxt is None:
+            continue  # a felvétel vége: ezt a végi újrahallgatás kezeli
+        if not starts_like_robot(nxt[2]) or nxt[0] - e < MIN_GAP_S:
+            continue  # van válasz (nem robotmondat jön), a robot még kérdez, vagy nincs hely válasznak
+        a = max(0.0, e - PAD_BEFORE_S)
+        b = min(duration or nxt[0] + PAD_AFTER_S, nxt[0] + PAD_AFTER_S)
+        if b - a < MIN_WINDOW_S:
+            b = min(duration or a + MIN_WINDOW_S, a + MIN_WINDOW_S)
+        b = min(b, a + MAX_WINDOW_S)
+        if b > a:
+            wins.append((a, b, "válasz"))
+    if segments and duration:
+        last_end = max(e for _, e, _ in segments)
+        if duration - last_end >= TAIL_MIN_S:
+            a = max(0.0, last_end - PAD_BEFORE_S)
+            wins.append((a, min(duration, a + TAIL_MAX_S), "vég"))
+    # átfedő részek összevonása
+    wins.sort()
+    merged = []
+    for w in wins:
+        if merged and w[0] <= merged[-1][1]:
+            p = merged[-1]
+            merged[-1] = (p[0], max(p[1], w[1]), p[2] if p[2] == w[2] else "válasz")
+        else:
+            merged.append(w)
+    return merged
+
+
+def _words(t: str):
+    return [w for w in _norm(t).split() if w]
+
+
+def accept_segment(text: str, no_speech_prob: float, avg_logprob: float, neighbour_texts) -> bool:
+    """Valódi, új ügyfélszöveg-e az újrahallgatott szegmens (nem csend, nem hallucináció, nem a robot ismételve)."""
+    n = _norm(text)
+    if not n or len(n) < 2:
+        return False
+    if no_speech_prob is not None and no_speech_prob > MAX_NO_SPEECH:
+        return False
+    if avg_logprob is not None and avg_logprob < MIN_AVG_LOGPROB:
+        return False
+    if any(_norm(h) in n for h in HALLUCINATIONS):
+        return False
+    if re.search(r"[^\u0000-\u024f\s]", text or ""):
+        return False  # nem latin betűs (cirill, kínai...) - zajból keletkezett
+    ws = _words(text)
+    known = set()
+    for t in neighbour_texts:
+        known.update(_words(t))
+    overlap = sum(w in known for w in ws) / len(ws) if ws else 1.0
+    if len(ws) <= 2:
+        # Rövid válasz: a robot is mondhatja ugyanazt a szót ("Rendben?" - "Rendben."), ezért a tipikus
+        # válaszszavakat elfogadjuk, a robot mondatának más töredékét nem.
+        if overlap == 1.0 and not any(w in ANSWER_WORDS for w in ws):
+            return False
+    elif overlap >= 0.6:
+        return False  # a robot már leírt mondatának (része) újra
+    if is_robot_line(text) and len(ws) > 3:
+        return False  # a robot egy másik mondata
+    return True
+
+
+def merge_lines(segments, extra):
+    """segments, extra: [(start, end, text)]; az extra sorokat jelöléssel, időrendben beilleszti."""
+    out = [(s, e, t, False) for s, e, t in segments] + [(s, e, t, True) for s, e, t in extra]
+    out.sort(key=lambda x: (x[0], x[3]))
+    return out
+
+
+def fmt_line(start: float, text: str, recovered: bool, ts: bool = True) -> str:
+    t = text.strip() + (f" {MARK}" if recovered else "")
+    return f"[{int(start // 60)}:{int(start % 60):02d}] {t}" if ts else t
