@@ -76,7 +76,9 @@ def is_robot_line(text: str) -> bool:
 
 
 def find_windows(segments, duration: float):
-    """segments: [(start, end, text)] időrendben. Visszaadja az újrahallgatandó [(kezdet, vég, ok)] részeket."""
+    """segments: [(start, end, text)] időrendben. Visszaadja az újrahallgatandó részeket:
+    [(kezdet, vég, ok, rés_eleje, rés_vége)] - a kivágás kicsit tágabb, a válasz a résben (a kérdés vége és a
+    következő robotmondat kezdete között) várható."""
     wins = []
     for i, (s, e, t) in enumerate(segments):
         if not is_question(t):
@@ -92,22 +94,43 @@ def find_windows(segments, duration: float):
             b = min(duration or a + MIN_WINDOW_S, a + MIN_WINDOW_S)
         b = min(b, a + MAX_WINDOW_S)
         if b > a:
-            wins.append((a, b, "válasz"))
+            wins.append((a, b, "válasz", e, nxt[0]))
     if segments and duration:
         last_end = max(e for _, e, _ in segments)
         if duration - last_end >= TAIL_MIN_S:
             a = max(0.0, last_end - PAD_BEFORE_S)
-            wins.append((a, min(duration, a + TAIL_MAX_S), "vég"))
+            wins.append((a, min(duration, a + TAIL_MAX_S), "vég", last_end, duration))
     # átfedő részek összevonása
     wins.sort()
     merged = []
     for w in wins:
         if merged and w[0] <= merged[-1][1]:
             p = merged[-1]
-            merged[-1] = (p[0], max(p[1], w[1]), p[2] if p[2] == w[2] else "válasz")
+            merged[-1] = (p[0], max(p[1], w[1]), p[2] if p[2] == w[2] else "válasz", min(p[3], w[3]), max(p[4], w[4]))
         else:
             merged.append(w)
     return merged
+
+
+WORD_TOLERANCE_S = 0.35
+
+
+def words_in_gap(words, offset: float, g0: float, g1: float, before_text: str = "", after_text: str = ""):
+    """Az újrahallgatott szegmens szavai közül csak a résbe eső szavakat tartja meg (a kivágásban a robot
+    kérdésének vége és a következő mondatának eleje is benne van). words: [(start, end, szó, valószínűség)]
+    a kivágáshoz képest; before_text/after_text: a rés előtti és utáni robotmondat (a határon pontatlan
+    időzítéssel átcsúszó szavaikat levágja). Visszaad: (kezdet, vég, szöveg, átlagos valószínűség) vagy None."""
+    kept = [(offset + s, offset + e, w, p) for s, e, w, p in words
+            if offset + s >= g0 - WORD_TOLERANCE_S and offset + e <= g1 + WORD_TOLERANCE_S]
+    before, after = set(_words(before_text)), set(_words(after_text))
+    while kept and kept[0][0] < g0 + WORD_TOLERANCE_S and set(_words(kept[0][2])) <= before:
+        kept.pop(0)
+    while kept and kept[-1][1] > g1 - WORD_TOLERANCE_S and set(_words(kept[-1][2])) <= after:
+        kept.pop()
+    if not kept:
+        return None
+    text = "".join(w for _s, _e, w, _p in kept).strip()
+    return kept[0][0], kept[-1][1], text, sum(p for *_x, p in kept) / len(kept)
 
 
 def _words(t: str):

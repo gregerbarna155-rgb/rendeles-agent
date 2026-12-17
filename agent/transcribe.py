@@ -3,7 +3,7 @@ import logging
 import os
 import re
 
-from .relisten import accept_segment, find_windows, fmt_line, merge_lines
+from .relisten import accept_segment, find_windows, fmt_line, merge_lines, words_in_gap
 
 log = logging.getLogger(__name__)
 
@@ -179,6 +179,7 @@ class Transcriber:
         return "\n".join(lines), info
 
     MAX_RELISTEN_WINDOWS = 10
+    MIN_WORD_PROB = 0.3
 
     def _relisten(self, path, segs, duration, lang):
         """Az elnyelt rövid válaszok (igen, név, cím) újrahallgatása: lásd relisten.py."""
@@ -191,22 +192,30 @@ class Transcriber:
         audio = decode_audio(str(path), sampling_rate=sr)
         model = self._local_model()
         found = []
-        for a, b, why in wins:
+        for a, b, why, g0, g1 in wins:
             clip = audio[int(a * sr):int(b * sr)]
             if len(clip) < sr // 2:
                 continue
             # Hangerő-kiegyenlítés: a halk ügyfélhangot felerősítjük (legfeljebb 8x), a torzítást levágjuk.
             peak = float(np.max(np.abs(clip))) or 1.0
             clip = np.clip(clip * min(8.0, 0.9 / peak), -1.0, 1.0).astype(np.float32)
-            res, _ = model.transcribe(clip, language=lang, vad_filter=False, beam_size=5,
+            res, _ = model.transcribe(clip, language=lang, vad_filter=False, beam_size=5, word_timestamps=True,
                                       condition_on_previous_text=False, initial_prompt=None)
             neigh = [t for s, e, t in segs if e >= a - 3 and s <= b + 3]
+            prev_t = next((t for s, e, t in reversed(segs) if e <= g0 + 0.01), "")
+            next_t = next((t for s, e, t in segs if s >= g1 - 0.01), "")
+            heard = []
             for r in res:
-                st = a + r.start
-                txt = r.text.strip()
-                if accept_segment(txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
-                                  neigh + [t for _s, _e, t in found]):
-                    found.append((st, a + r.end, txt))
-            log.info("Újrahallgatás (%s) %.1f-%.1f mp: %s", why, a, b,
-                     "; ".join(t for s, _e, t in found if a <= s <= b) or "nincs új szöveg")
+                heard.append(r.text.strip())
+                ws = [(w.start, w.end, w.word, getattr(w, "probability", 1.0)) for w in (r.words or [])]
+                got = words_in_gap(ws, a, g0, g1, prev_t, next_t) if ws else None
+                if not got:
+                    continue
+                st, en, txt, prob = got
+                if prob >= self.MIN_WORD_PROB and accept_segment(
+                        txt, getattr(r, "no_speech_prob", None), getattr(r, "avg_logprob", None),
+                        neigh + [t for _s, _e, t in found]):
+                    found.append((st, en, txt))
+            log.info("Újrahallgatás (%s) %.1f-%.1f mp | hallott: %s | új: %s", why, a, b, " / ".join(heard)[:200],
+                     "; ".join(t for s, _e, t in found if a <= s <= b) or "-")
         return found

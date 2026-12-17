@@ -1147,6 +1147,8 @@ def main():
         sys.exit(rc)
     if args.atiras:
         from .transcribe import Transcriber
+        # a részletek (pl. az újrahallgatás) a hibakimenetre mennek, az átirat a szabványos kimenetre
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
         print(Transcriber(cfg["transcription"]).transcribe(args.atiras))
         return
     if args.nevteszt:
